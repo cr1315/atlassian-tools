@@ -20,6 +20,8 @@ concurrency:
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
+    with:
+      skip-macos: true    # macOS は macos.yml が別に流す（リリースを待たせない）
 
   plan:
     needs: ci

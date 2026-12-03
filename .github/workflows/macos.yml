@@ -1,0 +1,29 @@
+name: macos
+
+# main の macOS のテスト。リリース（release.yml）はこれを待たない。
+# macOS の runner はなかなか空かないことがあるので、release.yml の中の job にはしない
+# （release の concurrency に入ると、次のリリースがこの待ちの後ろに並ぶため）。
+# 中身は ci.yml の test と同じにする。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true    # 新しい push が来たら、まだ待っている古い方は取り消す
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 20    # 始まってからの上限（待っている間は数えない）
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -count=1 ./...

@@ -358,6 +358,7 @@ flowchart LR
 - 版の正本は、リポジトリの直下の `VERSION`（`1.2.3` の形。Go には pyproject.toml や package.json に当たるものがないため）。上げるのは、branch で `VERSION` を直して main に merge するときだけです。タグを人が打つことはありません。
 - 判定は [.github/scripts/release-plan.sh](../../.github/scripts/release-plan.sh) です。`VERSION` が `v<数字>.<数字>.<数字>` のどのタグより新しければ、タグを打ってリリースします。上げていなければ何もしません。古ければ警告します。
 - タグの push とリリースは、同じ workflow の中で続けて行います。`GITHUB_TOKEN` で push したタグは、ほかの workflow を起こさないためです。
+- リリースの前に待つのは、ubuntu・windows のテストと lint だけです。macOS の runner はなかなか空かないことがあるので（2026-12-03 に、10 分近く待って取り消した）、main の macOS のテストは `macos.yml` が別に流し、リリースは待ちません。PR では 3 つの OS を流します。
 - **再実行で治ります。** タグを打ったあとでリリースが失敗しても、もう一度流せば（Re-run か workflow_dispatch）、「タグはあるのにリリースがない」を見て、リリースだけを作り直します。
 - バイナリに埋め込む版（`main.version`）は、goreleaser がタグから取ります。手元の `make build` は `git describe` です。
 

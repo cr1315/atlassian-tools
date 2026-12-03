@@ -1,9 +1,16 @@
 name: ci
 
-# PR で流す。main に入ったときは release.yml がこれを呼び、通ったときだけリリースに進む。
+# PR で流す（3 つの OS）。main に入ったときは release.yml がこれを呼び、通ったときだけリリースに進む。
+# release.yml からは macOS を外して呼ぶ（macOS の runner はなかなか空かないことがあり、リリースを待たせないため）。
+# main の macOS のテストは macos.yml が別に流す。
 on:
   pull_request:
   workflow_call:
+    inputs:
+      skip-macos:
+        description: macOS のテストを外す
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions:
@@ -14,7 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # 「== true」の向きで比べる（GitHub の式は null == false を真にするので、PR のとき入力がないと外れてしまう）
+        os: ${{ fromJSON(inputs.skip-macos == true && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
