@@ -1,0 +1,53 @@
+// Go の開発用のコンテナ。GOPATH（/go）・モジュールのキャッシュ・ビルドのキャッシュは、すべてコンテナの中に置く。
+// ホストの ~/go は作らない・使わない。キャッシュは名前付きのボリュームに置くので、コンテナを作り直しても残る。
+{
+  "name": "atlassian-tools",
+
+  // Microsoft の Go 用イメージ（Debian、ユーザー vscode、GOPATH=/go、gopls・dlv・staticcheck 入り）。
+  // タグ「1」は最新の Go。版を固定したいときは https://mcr.microsoft.com/v2/devcontainers/go/tags/list で
+  // 「1-<Go の版>-<Debian の名前>」のタグを選ぶ。go.mod の go の行より古くても、GOTOOLCHAIN=auto で新しい版が入る。
+  "image": "mcr.microsoft.com/devcontainers/go:1",
+
+  "features": {
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+
+  "mounts": [
+    "source=atlassian-tools-gomod,target=/go/pkg/mod,type=volume",
+    "source=atlassian-tools-gocache,target=/home/vscode/.cache/go-build,type=volume"
+  ],
+
+  "containerEnv": {
+    "GOTOOLCHAIN": "auto",
+    "CGO_ENABLED": "0"
+  },
+
+  // 秘密は渡さない。本物の Confluence で試すときだけ、コンテナの中で ~/.netrc を手で作る（20_design.md の 5.1）。
+
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "golang.go",
+        "github.vscode-github-actions",
+        "redhat.vscode-yaml",
+        "editorconfig.editorconfig",
+        "anthropic.claude-code"
+      ],
+      "settings": {
+        "go.toolsManagement.autoUpdate": false,
+        "go.lintTool": "golangci-lint",
+        "go.lintOnSave": "package",
+        "gopls": {
+          "formatting.gofumpt": true,
+          "ui.semanticTokens": true
+        },
+        "[go]": {
+          "editor.formatOnSave": true,
+          "editor.codeActionsOnSave": { "source.organizeImports": "explicit" }
+        }
+      }
+    }
+  }
+}

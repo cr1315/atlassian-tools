@@ -1,0 +1,371 @@
+# atlassian-tools 設計
+
+[10_requirement.md](10_requirement.md) の要件を、Go でどう作るかを書きます。作る順番と確かめ方は [30_plan.md](30_plan.md) にあります。
+
+## 1. 方針
+
+- **言語は Go**。HTTP・multipart・zip・sha256・JSON・HTML のエスケープが標準ライブラリにそろっていて、`CGO_ENABLED=0` で、どの OS 向けのバイナリも Linux の上で作れます。Rust は、Windows 向けにクロスビルドするのに mingw か `cargo-zigbuild` などが要るうえ、メモリ安全や性能という強みが、HTTP をつなぐだけのこの道具では活きません。
+- **1 つのリポジトリ、1 つの Go モジュールから、製品ごとに別のバイナリ**を作ります。Go では `cmd/<名前>/` ごとに `package main` を置けば、それぞれが別のバイナリになります。共通の部分は `internal/` に置き、バイナリの間で使い回します。
+- **決まりはシェル版から変えません**。シェル版の 4 層（① CLI・② 一括・③ ページ・④ 共通）を、そのままパッケージにします。「何が正か」を決めるのは ② の 2 つの関数だけ、zip を扱うのは ② だけ、という決めごとも同じです。
+- **依存は小さく**。外部のモジュールは、オプションの読み取り（`spf13/pflag`）と、画面に出さない入力（`golang.org/x/term`）の 2 つだけにします。
+- **`.netrc` は Go 本体の実装を写します**（`internal/netrc`）。Go の `cmd/go/internal/auth/netrc.go`（BSD）は `internal` なので import できません。サードパーティのもの（`bgentry/go-netrc`、`jdx/go-netrc`）には、決め手になるものがありません。どれを使ってもファイルの場所と `login` の選び方は呼ぶ側で書くことになり、前者は 2014 年から止まっていて、後者は `.gpg` で `gpg` を `exec` します。写すことで、`go` コマンドと同じ読み方になり、依存も増えません。
+
+## 2. リポジトリの形
+
+```
+atlassian-tools/
+├── cmd/
+│   ├── atc/main.go                 ① Confluence の CLI の入口（数行。internal/confluence/cli を呼ぶ）
+│   └── atj/main.go                 （のちに）Jira
+├── internal/
+│   ├── atlassian/                  ④ 共通（製品をまたぐ）：サイト、指定（URL）、認証、HTTP、ページ送り、エラー
+│   ├── netrc/                      .netrc の読み取り（Go 本体から写したもの。LICENSE は Go のもの）
+│   ├── confluence/
+│   │   ├── cli/                    ① オプションを読んで確かめ、② に渡す
+│   │   ├── bulk/                   ② アーカイブの木をたどる。入れ先とタイトルの決定
+│   │   ├── archive/                ② の一部：アーカイブの形（名前、中の配置、展開と作成）。import してよいのは bulk だけ
+│   │   ├── page/                   ③ ページのフォルダ ⇔ Confluence のページ 1 枚（フォルダ 1 つも）
+│   │   └── api/                    ④ Confluence の REST API（v1 のページ、v2 のフォルダと子の一覧）
+│   └── testutil/fakeconfluence/    テスト用の偽の Confluence（httptest）
+├── docs/
+│   ├── 10_requirement.md           何を作るか
+│   ├── 20_design.md                どう作るか（この文書）
+│   └── 30_plan.md                  作る順番（Claude Code への指示書）
+├── .devcontainer/{devcontainer.json,post-create.sh}
+├── .github/workflows/{ci.yml,release.yml}
+├── .golangci.yml
+├── .goreleaser.yaml
+├── .claude/CLAUDE.md               Claude Code が守る決まり
+├── Makefile
+├── go.mod                          module github.com/cr1315/atlassian-tools
+└── README.md
+```
+
+- `internal/` に置くのは、外のモジュールから import させないためです（公開するのはバイナリで、Go のライブラリではない）。
+- `netrc` を `atlassian` から分けるのは、変わる理由が違うからです。`netrc` が変わるのは `.netrc` の書式か Go 本体が変わるときで、Atlassian とは関係がありません。写したコードとそのライセンスの範囲が、フォルダで分かるようにもなります。`netrc` は ④ のさらに下に置き、ファイルを読むのは ① cli、行から探すのは `atlassian` です（3.1）。
+- ④ を 2 つに分けます。サイト・認証・HTTP の呼び方・ページ送りは Jira や Bitbucket でも同じなので `internal/atlassian`、Confluence の URL と JSON の形は `internal/confluence/api` です。`atj` を作るときは `internal/jira/{cli,bulk,…}` と `internal/jira/api` を足し、`internal/atlassian` を使い回します。
+- `archive` を `bulk` から分けるのは、変わる理由が違うからです。`archive` はアーカイブの形（取り込みと書き出しが共有する契約）で、`bulk` は「何が正か」の決まりです。形を変えても決まりは変わらず、逆も同じです。どちらも ② の層なので、③ から下は `archive` を知りません。
+
+## 3. 層とパッケージ
+
+```mermaid
+flowchart TB
+    M[cmd/atc] --> CLI
+    subgraph CLI["① confluence/cli"]
+        I[import]
+        E[export]
+    end
+    subgraph BULK["② confluence/bulk"]
+        BI[ImportZip]
+        BE[ExportZip / ExportChildren]
+        DT{{DecideTitle}}
+        DG{{DecideTarget}}
+    end
+    subgraph PAGE["③ confluence/page"]
+        PP[Push]
+        PL[Pull]
+        PH[ParseTitle]
+    end
+    subgraph API["④ confluence/api"]
+        A[Client: ページ・子・添付]
+    end
+    subgraph AT["④ atlassian"]
+        S[Site / ResolveRef / Auth / HTTP / Paginate]
+    end
+    I --> BI
+    E --> BE
+    BI --> DT & DG
+    BI --> PP
+    BE --> PL
+    DT --> PH
+    DG --> A
+    PP --> A
+    PL --> A
+    A --> S
+    CLI --> S
+```
+
+依存は上から下へだけ。下の層は上の層を import しません（Go では循環 import がそもそもできないので、自然に守られます）。
+
+### 3.1 ④ `internal/atlassian`
+
+```go
+// サイト（https://<ホスト名>、小文字）
+type Site string
+func ParseSite(s string) (Site, error)
+func (s Site) Host() string
+
+// ページの指定（URL）→ サイトと ID。数字だけは受け付けない
+type Ref struct { Site Site; ID string }
+func ResolveRef(s string) (Ref, error)
+
+// 認証。.netrc の行から探し、なければ端末で入力を求める
+type Credentials struct { Email, Token string }
+func LookupNetrc(lines []netrc.Line, host, login string) (netrc.Line, bool)   // login が空なら machine だけで当てる
+func ResolveCredentials(host, emailFlag string, lines []netrc.Line, prompt Prompter) (Credentials, error)
+
+// HTTP。Basic 認証、User-Agent、タイムアウト、4xx/5xx を error に、429 は Retry-After を見て待つ
+type Client struct { Site Site; HTTP *http.Client; cred Credentials }
+func (c *Client) Do(ctx context.Context, req *http.Request) (*http.Response, error)
+func (c *Client) GetJSON(ctx context.Context, path string, v any) error
+
+// ページ送り（start と size、_links.next）
+func Paginate[T any](ctx context.Context, c *Client, path string) ([]T, error)
+
+// エラー：HTTP の状態と、応答の本文の先頭（秘密は含まない）を持つ
+type HTTPError struct { Method, URL string; Status int; Body string }
+```
+
+- `.netrc` は ① cli が `netrc.Read()` で読み、行を `ResolveCredentials` に渡します。`ResolveCredentials` はファイルを触らないので、テストでは行を並べるだけで済みます。端末は `Prompter` の interface で受け取り、テストで差し替えます。
+- `Credentials` は `String()` / `GoString()` でトークンを伏せ、`%v` で出しても漏れないようにします。
+
+### 3.2 ④ `internal/confluence/api`
+
+シェル版が使っている REST API v1 を、そのまま型の付いたメソッドにします。
+
+| メソッド | API |
+|---|---|
+| `GetPage(id, expand...)` | `GET /wiki/rest/api/content/{id}?expand=body.storage,version,space` |
+| `DirectChildren(kind, id)` | v2：`GET /wiki/api/v2/pages/{id}/direct-children` か `GET /wiki/api/v2/folders/{id}/direct-children`（ページ・フォルダ・ホワイトボードなど。カーソルでページ送り） |
+| `GetFolder(id)` | v2：`GET /wiki/api/v2/folders/{id}` |
+| `CreateFolder(spaceID, parentID, title)` | v2：`POST /wiki/api/v2/folders` |
+| `Attachments(id)` | `GET /wiki/rest/api/content/{id}/child/attachment?limit=100&expand=metadata&start=` |
+| `Download(link, w)` | `GET /wiki{_links.download}` |
+| `UploadAttachment(id, name, r, comment)` | `PUT /wiki/rest/api/content/{id}/child/attachment`（multipart：`file`・`comment`・`minorEdit=true`、ヘッダー `X-Atlassian-Token: no-check`） |
+| `DeleteContent(id)` | `DELETE /wiki/rest/api/content/{id}`（添付の削除） |
+| `CreatePage(space, parent, title, body)` | `POST /wiki/rest/api/content`（`ancestors: [{id: parent}]`。親がフォルダでもよい） |
+| `UpdatePage(id, title, version, message, body)` | `PUT /wiki/rest/api/content/{id}` |
+
+- JSON の型（`Page`・`Attachment`・`PageRef`）はこのパッケージに置き、上の層には API の JSON の形を見せません。
+- v2 に替えるときは、このパッケージの中だけを直します（10_requirement.md の 8 章）。
+- **子の一覧は v2 を使います。** v1 の `content/{id}/child/page` にはフォルダが出てこないためです（シェル版の `export -r` は、ページの下のフォルダを落としていたはず）。v2 の `direct-children` は、子の種類（`type`）・ID・タイトルだけを返すので、ページの中身は v1 の `GetPage` で読みます。
+- **フォルダの下にページを作るときは v1 の `POST content` を使います。** v2 の `POST /pages` に `parentId` でフォルダを渡すと失敗した、という報告がある（2024 年）ためです。シェル版で、v1 の `ancestors` にフォルダの ID を渡して作れることは確かめています。
+- v2 のページ送りはカーソルです（応答の `_links.next`、または `Link` ヘッダー）。v1 の `start`・`size` とは別の関数にします。
+- v2 のフォルダは、作るときにスペースの数値の ID（`spaceId`）が要ります。親のページかフォルダを v2 で読んで取ります。
+- multipart のファイル名は `mime/multipart` がそのまま UTF-8 で書くので、シェル版の「ASCII の名前の写しを上げて filename= を渡す」工夫は要りません。
+
+### 3.3 ③ `internal/confluence/page`
+
+```go
+// page.xhtml の先頭の <title>。ok=false なら先頭が <title> ではない
+func ParseTitle(body string) (title, rest string, ok bool)
+func HTMLDecode(s string) string   // amp lt gt quot apos と数値の参照だけを戻す
+func HTMLEscape(s string) string   // jq の @html と同じ 5 文字
+
+// フォルダ → ページ。Target は「ID を更新」か「親の下に作成」
+type Mode int
+const ( Update Mode = iota; Create )
+type Target struct { Mode Mode; ID string }   // Update なら ページ ID、Create なら 親 ID
+type PushOptions struct { Title, Message string; Prune bool }
+func Push(ctx context.Context, c *api.Client, dir string, t Target, o PushOptions) (pageID string, err error)
+
+// ページ → 空のフォルダ
+func Pull(ctx context.Context, c *api.Client, p *api.Page, dir string) (attachments int, err error)
+
+// page.json
+type Meta struct { ID, Title string; Version int; Space, Site, ExportedAt string;
+                   Attachments []MetaAttachment; Children []MetaChild `json:",omitempty"` }   // MetaChild は {ID, Title, Type}
+func ReadMeta(dir string) (*Meta, error)   // なければ nil, nil
+
+// フォルダ（Confluence のフォルダ）。本文・図はない
+type FolderMeta struct { Type, ID, Title, Space, Site, ExportedAt string; Children []MetaChild `json:",omitempty"` }
+func PushFolder(ctx context.Context, c *api.Client, dir string, t Target, title string) (folderID string, err error)
+func PullFolder(ctx context.Context, c *api.Client, f *api.Folder, dir string) error
+```
+
+- `Push` は判定をしません。渡された `Target` をそのまま実行します。図がそろっているかの確かめは、ページに書き込む前にします。
+- `HTMLDecode` は `html.UnescapeString` を使いません。あちらは `&nbsp;` なども戻してしまい、シェル版と結果が変わるためです。
+
+### 3.4 ② `internal/confluence/bulk` と `internal/confluence/archive`
+
+```go
+// archive：アーカイブの形（10_requirement.md の 4 章）
+type Kind int                                   // KindPage / KindFolder
+type Name struct { Kind Kind; Prefix, Rest string }
+func ParseName(filename string) (Name, error)   // .page.zip / .folder.zip を読む（初版にある）
+func FileName(k Kind, id, title string) string  // 書き出すときの名前（初版にある）
+type Unpacked struct { Kind Kind; Dir string; Children []string }   // 展開した 1 件。Children は children/ の中のアーカイブ
+func Unpack(zipPath, tmp string) (*Unpacked, error)   // 1 段だけ展開する（子のアーカイブは展開しない）
+func Pack(dir string, children []string, out string) error          // ページ（フォルダ）のフォルダと、子のアーカイブから作る
+
+// bulk：何が正か（10_requirement.md の 3.3）
+type Kind int                                   // IntoPage（-u） / UnderParent（-p・子）
+func DecideTitle(override string, u *archive.Unpacked, name archive.Name, k Kind) (string, error)
+func DecideTarget(ctx context.Context, c *api.Client, k Kind, ref string, u *archive.Unpacked, title string) (page.Target, error)
+
+type ImportOptions struct { Title, Message string; Prune bool }
+func Import(ctx context.Context, c *api.Client, zipPath string, k Kind, ref string, o ImportOptions) (id string, err error)
+
+type ExportOptions struct { Force, Recursive bool }
+func Export(ctx context.Context, c *api.Client, id, outDir string, o ExportOptions) error           // ページかフォルダ
+func ExportChildren(ctx context.Context, c *api.Client, parentID, outDir string, o ExportOptions) error
+```
+
+- **入れ子のアーカイブは、1 段ずつ展開します。** 親を展開して書き込み、ID が決まってから子を 1 つずつ展開して書き込みます。一度に全部を展開しないのは、子の入れ先が親を書き込むまで決まらないためと、作業フォルダを小さく保つためです。
+- **書き出しは、葉から作ります。** 子孫を一時フォルダに書き出してアーカイブにし、それを親の `children/` に入れてから、親のアーカイブを作ります。
+- 展開：`os.MkdirTemp` の下に、`defer os.RemoveAll`。名前が `..` で外に出るもの、絶対パスのものは止めます。Go の `archive/zip` は、UTF-8 の印のない名前もバイトのまま読むので、Info-ZIP の zip の UTF-8 の名前はそのまま正しく読めます。
+- 作成：`zip.Writer` で、相対パス（`/` 区切り）で入れます。名前が ASCII でなければ、Go が UTF-8 の印を付けます。中のアーカイブは圧縮しない（`zip.Store`）。
+- DecideTarget は、種類（ページかフォルダ）も合わせて当てます。同じタイトルのページとフォルダが親の直下にあっても、取り違えません。
+
+### 3.5 ① `internal/confluence/cli`
+
+- `spf13/pflag` で読みます。標準の `flag` は、最初の位置引数でオプションの読み取りをやめてしまう（`atc import a.zip -p 123` が読めない）ためです。1 文字（`-p`）と長い名前（`--parent`）の両方を持てます。
+- 引数の組み合わせの確かめ（`-u` か `-p` のどちらか 1 つ、`-u`/`-t` と zip の数、`export` のページの指定と `-p`）は、Confluence に問い合わせる前に、ここで済ませます。
+- `cmd/atc/main.go` は `os.Exit(cli.Main(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))` だけにします。テストからは `cli.Main` を直接呼べます。
+- 進み具合（「図：x.png（変更なし）」など）は標準エラー出力に出します。標準出力は、のちに機械が読む出力（`--json` など）のために空けておきます。
+- 終わり方は 0（成功）、1（失敗）、2（引数の誤り）。
+- Ctrl-C で `context` を取り消し、作業フォルダを消してから終わります。
+
+## 4. テスト
+
+```mermaid
+flowchart LR
+    T[go test] --> U[単体：表で並べる<br/>ResolveRef・netrc.Parse・LookupNetrc・ParseTitle・HTMLDecode・DecideTitle]
+    T --> F[結合：cli.Main を<br/>偽の Confluence に向けて呼ぶ]
+    F --> S[(fakeconfluence<br/>httptest.Server)]
+```
+
+- **偽の Confluence**（`internal/testutil/fakeconfluence`）：`httptest.Server` に、ページの木・版・添付をメモリで持たせます。シェル版のモックと同じ振る舞いにします。
+  - 一覧のページ送りは 2 件ずつ（ページ送りのたどり方を確かめるため）。
+  - 同じタイトルのページを作ると 400。
+  - 版が今の版 + 1 でなければ 409。
+  - 受けた要求を記録し、「添付を上げたか」「作ったか」をテストから見られるようにする。
+  - v2 のフォルダ（作成・取得）と `direct-children`（ページ・フォルダ・ホワイトボードが混ざる。カーソルのページ送りも 2 件ずつ）を持つ。
+  - フォルダに本文の項目を持たせない（本文を送ってきたらテストを落とす）。
+- **結合のテスト**は、10_requirement.md の 9 章の場合を 1 つずつ書きます。シェル版の PowerShell のテスト（モックに対する 50 ほどの確かめ）を、そのまま移せる粒度です。
+- **CI** は ubuntu・windows・macos で `go test ./...` を流します。Windows でのパスと名前（日本語、空白、`;` `,`）は、ここで確かめます。
+- 本物の Confluence に対する確かめ（10_requirement.md の 9 章の 2 と 3）は、手で流します。CI には入れません（秘密と、公開のリポジトリの都合）。
+
+## 5. 開発の環境
+
+### 5.1 dev container
+
+`.devcontainer/devcontainer.json` と `.devcontainer/post-create.sh` にあります。
+
+| 項目 | 中身 | 理由 |
+|---|---|---|
+| イメージ | `mcr.microsoft.com/devcontainers/go:1`（Debian、ユーザー `vscode`、gopls・dlv・staticcheck 入り） | Go の dev container でいちばん使われている公式のイメージ |
+| GOPATH | コンテナの中の `/go`（イメージの既定） | **ホストに `~/go` を作らない** |
+| キャッシュ | `/go/pkg/mod` と `~/.cache/go-build` を名前付きのボリュームに | コンテナを作り直しても、モジュールとビルドのキャッシュが残る |
+| `GOTOOLCHAIN=auto` | イメージの Go が `go.mod` の版より古くても、新しい版を取ってくる | イメージの版と `go.mod` の版のずれを気にしなくてよい |
+| `CGO_ENABLED=0` | C を使わない | どの OS 向けのバイナリも、このコンテナの中で作れる |
+| 道具 | golangci-lint v2・goreleaser v2・gofumpt を `post-create.sh` で入れる | 版はこのファイルの 1 か所で固定する |
+| 拡張機能 | Go、GitHub Actions、YAML、EditorConfig、Claude Code | 保存のときに gofumpt で整形し、import を整える |
+| 秘密 | 渡さない。本物で試すときだけ、コンテナの中で `~/.netrc` を手で作る（下） | リポジトリにもイメージにも入れない |
+
+- `~/.netrc` をホストから持ち込まない理由：Dockerfile の `COPY` はビルドのコンテキスト（リポジトリ）の外を読めず、読めてもイメージのレイヤーに秘密が残ります。bind mount は、ホストにファイルがないとコンテナを作れなくなります。コンテナを作り直すと消えますが、試すときだけ作るので困りません。
+
+  ```bash
+  # dev container の中（bash）。トークンを画面にも履歴にも出さない。~/.netrc は上書きする（何度流しても同じ）
+  read -r -p 'ホスト名: ' HOST; read -r -p 'メールアドレス: ' EMAIL; read -r -s -p 'API トークン: ' TOKEN; echo
+  ( umask 077; printf 'machine %s\n  login %s\n  password %s\n' "$HOST" "$EMAIL" "$TOKEN" > ~/.netrc ) && chmod 600 ~/.netrc
+  unset TOKEN
+  ```
+
+- 中でソースを直し、`make check`（整形・vet・lint・テスト）と `make build` を流します。Windows のバイナリも、`make cross` でこのコンテナの中で作れます。作った `.exe` は、ワークスペースのフォルダ（ホストと共有）の `dist/` に出るので、そのまま Windows 側で試せます。
+
+### 5.2 ビルド
+
+```make
+# Makefile（抜粋）
+BINS     := atc            # atj を作ったら足す
+PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
+VERSION  ?= $(shell git describe --tags --always --dirty)
+LDFLAGS  := -s -w -X main.version=$(VERSION)
+
+test:
+	go test ./...
+
+build:                          # 今の OS 向け
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o dist/ ./cmd/...
+
+cross:                          # すべての OS 向け（GOOS / GOARCH を変えるだけ）
+	@for p in $(PLATFORMS); do for b in $(BINS); do \
+	  os=$${p%/*}; arch=$${p#*/}; ext=; [ $$os = windows ] && ext=.exe; \
+	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" \
+	    -o dist/$$os-$$arch/$$b$$ext ./cmd/$$b || exit 1; \
+	done; done
+
+snapshot:                       # リリースと同じものを手元で（タグなし）
+	goreleaser release --snapshot --clean
+```
+
+- `go build -o dist/ ./cmd/...` で、`cmd/` の下のバイナリが全部できます。1 つだけなら `./cmd/atc`。
+- `-X main.version=...` で、`atc --version` に版を埋め込みます。
+
+### 5.3 リリース
+
+```yaml
+# .goreleaser.yaml（抜粋）
+version: 2
+builds:
+  - id: atc
+    main: ./cmd/atc
+    binary: atc
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: [-s -w -X main.version={{.Version}}]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+  # - id: atj
+  #   main: ./cmd/atj
+  #   binary: atj
+  #   （atc と同じ）
+archives:
+  - id: atc
+    ids: [atc]
+    name_template: "atc_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+checksum:
+  name_template: checksums.txt
+```
+
+```mermaid
+flowchart LR
+    D[dev container で直す] --> P[push] --> CI["ci.yml<br/>go test（3 つの OS）"]
+    D --> TAG[タグ v1.2.3 を push] --> R["release.yml<br/>goreleaser"]
+    R --> GH[(GitHub のリリース<br/>atc_1.2.3_linux_amd64.tar.gz<br/>atc_1.2.3_windows_amd64.zip<br/>…・checksums.txt)]
+    GH --> RC["rayrc の install<br/>libs/bin/ に入れる"]
+```
+
+- 版は、すべてのバイナリで 1 つにします（タグ `v1.2.3` で、`atc` も `atj` も 1.2.3）。バイナリごとに版を分けるのは、GoReleaser の無料版では手間がかかるうえ、利点が小さいためです。
+- アーカイブはバイナリごとに分けます（`atc_…`、`atj_…`）。rayrc は使うものだけを取ってきます。
+
+## 6. rayrc への組み込み
+
+```mermaid
+flowchart TB
+    subgraph rayrc
+        IS["src/80_confluence/install.sh / install.ps1<br/>最新のリリースの atc_*_<os>_<arch> を取って libs/bin/ に入れる"]
+        MZ["main.zsh：confluence-import / confluence-export → atc import / atc export"]
+        MP["main.ps1：Import-ConfluencePage / Export-ConfluencePage → atc.exe import / export"]
+    end
+    GH[(atlassian-tools のリリース)] --> IS
+```
+
+- 取得は rayrc の決まり（`.claude/rules/bash.md` の取得方法の優先順位の 2 番目：GitHub のリリースから直接）に沿います。
+- 入口の関数は、引数をそのまま渡すだけにします。PowerShell の `-Url` のような長い名前は、`atc` の名前（`--url`）に合わせて変わります。スキル create-confluence-page の使い方の説明も、そのときに直します。
+- 移す順番
+
+  1. `atc` を作り、10_requirement.md の 9 章の 1 を通す
+  2. 本物の Confluence で 9 章の 2 と 3 を確かめる
+  3. rayrc の install と入口を `atc` に替える
+  4. シェル版の 4 層（`api` / `page` / `bulk` の `.zsh` と `.ps1`）を消す。`refactoring.md` は歴史として残す
+
+## 7. シェル版から引き継ぐ知識
+
+シェル版を作るときに分かったことのうち、Go 版にも関わるものです。
+
+- **同じスペースの中で、ページのタイトルは重複できない**。親の下に作るとき、同じタイトルが別の場所にあると 400 になる。エラーメッセージで、そのことが分かるようにする。
+- **フォルダの ID は、ページの ID と同じように使える**（子の一覧、作るときの親）。
+- **BOM**：`page.xhtml` の先頭の U+FEFF は、`<title>` を探す前と、本文を送る前に取り除く。
+- **添付の名前は大文字・小文字を区別する**。Go の `map[string]` と `==` は区別するので、そのままでよい（PowerShell ではここで間違えやすかった）。
+- **一覧は必ずページ送りをたどる**。添付が 100 件を超えるページもある。
+- **フォルダ**（2026-12-01 に、公式の v2 の資料と報告で確かめた）
+  - 子の一覧は v2 の `pages/{id}/direct-children`・`folders/{id}/direct-children`。ページ・フォルダ・ホワイトボード・データベース・Smart Link が返る。v1 の子の一覧には、フォルダが出てこない。
+  - v2 のフォルダの API は、作成・取得・削除が中心で、**更新（名前の変更）がない**という報告がある（CONFCLOUD-84275）。実装の前に、今の資料で確かめる。
+  - v2 の `POST /pages` で親にフォルダを渡すと失敗した、という報告がある（2024 年）。ページの作成は v1 を使う。
+- **シェル版のテストの台本**（PowerShell のモックと、本物の curl.exe をローカルの TCP リスナーに向ける確かめ）は、rayrc のリポジトリには入れていない。どの場合を確かめたかは、10_requirement.md の 9 章に移した。

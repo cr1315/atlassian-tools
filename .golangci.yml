@@ -1,0 +1,16 @@
+version: "2"
+
+linters:
+  default: standard        # errcheck・govet・ineffassign・staticcheck・unused
+  enable:
+    - errorlint            # errors.Is / errors.As を使う
+    - gocritic
+    - misspell
+    - nilerr
+    - unconvert
+    - usestdlibvars
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
