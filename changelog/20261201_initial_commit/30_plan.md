@@ -110,7 +110,7 @@ unset TOKEN
 
 ## Phase 8：リリースと置き換え
 
-- 人がタグ `v0.1.0` を push し、`release.yml` でリリースを作る。
+- 人が branch を main に merge する。`VERSION`（`0.1.0`）がどのタグより新しいので、`release.yml` がタグ `v0.1.0` を打ってリリースを作る（[20_design.md の 5.3](20_design.md#53-リリース)）。
 - rayrc（別のリポジトリ）：install（`libs/bin/` に入れる）と、入口の関数（`Import-ConfluencePage` → `atc import` など）。
 - Claude のスキル create-confluence-page：zip の作り方を `.page.zip`（子は `children/`）に直す。
 
@@ -128,7 +128,7 @@ unset TOKEN
 
 | こと | 中身 |
 |---|---|
-| 変わっていない本文でも版が上がる | 上の試しで、最初の保存のあとは往復しても本文が同じと分かった。「同じなら送らない」にできる（[10_requirement.md の 8 章](10_requirement.md#8-扱わないこと決めていないこと)の見直し） |
+| 変わっていない本文でも版が上がる | 上の試しで、最初の保存のあとは往復しても本文が同じと分かった。「同じなら送らない」にできる（[10_requirement.md の 8 章](10_requirement.md#8-扱わないこと決めていないこと)の見直し）。木の中のページへのリンク（`<ri:page/>`）の `ri:version-at-save` は、子の版が上がるたびに往復でずれる（[docs/archive-format.md の 8.3](../../docs/archive-format.md#83-本文と版)）。送らないようにすれば、これも止まる |
 | ほかのページの添付への参照 | `<ri:attachment ri:filename="x"><ri:page …/></ri:attachment>` も、手元に図があることを求めてしまう（シェル版と同じ） |
 | 大文字・小文字だけが違う添付 | Windows・macOS（大文字・小文字を区別しないファイルシステム）で書き出すと、ファイルが重なる |
 | 決まったファイル名の重複 | `archive.PageBody` と `page.BodyFile` など、同じ名前の定数が 2 か所にある（初版から） |
