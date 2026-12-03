@@ -346,11 +346,20 @@ checksum:
 
 ```mermaid
 flowchart LR
-    D[dev container で直す] --> P[push] --> CI["ci.yml<br/>go test（3 つの OS）"]
-    D --> TAG[タグ v1.2.3 を push] --> R["release.yml<br/>goreleaser"]
-    R --> GH[(GitHub のリリース<br/>atc_1.2.3_linux_amd64.tar.gz<br/>atc_1.2.3_windows_amd64.zip<br/>…・checksums.txt)]
+    B["branch で直す<br/>（版を上げるなら VERSION も）"] --> PR["PR<br/>ci.yml：テスト（3 つの OS）・lint<br/>＋ merge したらどの版を出すか"]
+    PR -- merge --> M[main] --> R["release.yml<br/>① ci.yml を呼ぶ"]
+    R --> PL{"② VERSION が<br/>どのタグより新しい?"}
+    PL -- いいえ --> E[終わり]
+    PL -- はい --> T["③ タグ v1.2.3 を打って push"] --> G["④ goreleaser"]
+    G --> GH[(GitHub のリリース<br/>atc_1.2.3_linux_amd64.tar.gz<br/>atc_1.2.3_windows_amd64.zip<br/>…・checksums.txt)]
     GH --> RC["rayrc の install<br/>libs/bin/ に入れる"]
 ```
+
+- 版の正本は、リポジトリの直下の `VERSION`（`1.2.3` の形。Go には pyproject.toml や package.json に当たるものがないため）。上げるのは、branch で `VERSION` を直して main に merge するときだけです。タグを人が打つことはありません。
+- 判定は [.github/scripts/release-plan.sh](../../.github/scripts/release-plan.sh) です。`VERSION` が `v<数字>.<数字>.<数字>` のどのタグより新しければ、タグを打ってリリースします。上げていなければ何もしません。古ければ警告します。
+- タグの push とリリースは、同じ workflow の中で続けて行います。`GITHUB_TOKEN` で push したタグは、ほかの workflow を起こさないためです。
+- **再実行で治ります。** タグを打ったあとでリリースが失敗しても、もう一度流せば（Re-run か workflow_dispatch）、「タグはあるのにリリースがない」を見て、リリースだけを作り直します。
+- バイナリに埋め込む版（`main.version`）は、goreleaser がタグから取ります。手元の `make build` は `git describe` です。
 
 - 版は、すべてのバイナリで 1 つにします（タグ `v1.2.3` で、`atc` も `atj` も 1.2.3）。バイナリごとに版を分けるのは、GoReleaser の無料版では手間がかかるうえ、利点が小さいためです。
 - アーカイブはバイナリごとに分けます（`atc_…`、`atj_…`）。rayrc は使うものだけを取ってきます。

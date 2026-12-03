@@ -21,3 +21,5 @@ make cross    # dist/<os>-<arch>/ にすべての OS 向け
 - 要件と違う動きが要りそうなら、実装で埋めずに聞く。決まったら、先に [10_requirement.md](../changelog/20261201_initial_commit/10_requirement.md)・[20_design.md](../changelog/20261201_initial_commit/20_design.md) を直す。
 - テストは表で並べる。偽の Confluence は internal/testutil/fakeconfluence。
 - メッセージは日本語、コミットのメッセージは英語（`feat(confluence): …`）。
+- 版は `VERSION` だけに書く。タグは打たない（main に merge すると、パイプラインが打ってリリースする。[20_design.md の 5.3](../changelog/20261201_initial_commit/20_design.md#53-リリース)）。
+- アーカイブの形や取り込みの決まりを変えたら、[docs/archive-format.md](../docs/archive-format.md)（AI がアーカイブを作るときの説明）も直す。
