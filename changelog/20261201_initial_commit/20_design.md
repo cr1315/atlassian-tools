@@ -144,7 +144,6 @@ func IsStatus(err error, status int) bool
 
 - JSON の型は外に出さず、`Content`（ページかフォルダ）・`Child`・`Attachment` だけを見せます。タイトルの重複の 400 は、「同じスペースに、同じタイトルの…があります」と分かるメッセージにして返します（7 章）。
 
-- JSON の型（`Page`・`Attachment`・`PageRef`）はこのパッケージに置き、上の層には API の JSON の形を見せません。
 - v2 に替えるときは、このパッケージの中だけを直します（[10_requirement.md の 8 章](10_requirement.md#8-扱わないこと決めていないこと)）。
 - **子の一覧は v2 を使います。** v1 の `content/{id}/child/page` にはフォルダが出てこないためです（シェル版の `export -r` は、ページの下のフォルダを落としていたはず）。v2 の `direct-children` は、子の種類（`type`）・ID・タイトルだけを返すので、ページの中身は v1 の `GetPage` で読みます。
 - **フォルダの下にページを作るときは v1 の `POST content` を使います。** v2 の `POST /pages` に `parentId` でフォルダを渡すと失敗した、という報告がある（2024 年）ためです。シェル版で、v1 の `ancestors` にフォルダの ID を渡して作れることは確かめています。
@@ -172,11 +171,12 @@ func HTMLEscape(s string) string   // jq の @html と同じ 5 文字
 type Mode int
 const ( Update Mode = iota; Create )
 type Target struct { Mode Mode; ID string }   // Update なら ページ ID、Create なら 親 ID
-type PushOptions struct { Title, Message string; Prune bool }
+type PushOptions struct { Title, Message string; Prune bool; Log io.Writer }   // Log は図ごとの進み具合
 func Push(ctx context.Context, c *api.Client, dir string, t Target, o PushOptions) (pageID string, err error)
+func Mark(data []byte) string   // 印：sha256:<16 進の小文字>
 
-// ページ → 空のフォルダ
-func Pull(ctx context.Context, c *api.Client, p *api.Page, dir string) (attachments int, err error)
+// ページ → 空のフォルダ。children は page.json の children（-r のとき。bulk が子を数えてから渡す）
+func Pull(ctx context.Context, c *api.Client, p *api.Content, dir string, children []MetaChild) (attachments int, err error)
 
 // page.json
 type Meta struct { ID, Title string; Version int; Space, Site, ExportedAt string;
@@ -185,8 +185,8 @@ func ReadMeta(dir string) (*Meta, error)   // なければ nil, nil
 
 // フォルダ（Confluence のフォルダ）。本文・図はない
 type FolderMeta struct { Type, ID, Title, Space, Site, ExportedAt string; Children []MetaChild `json:",omitempty"` }
-func PushFolder(ctx context.Context, c *api.Client, dir string, t Target, title string) (folderID string, err error)
-func PullFolder(ctx context.Context, c *api.Client, f *api.Folder, dir string) error
+func PushFolder(ctx context.Context, c *api.Client, t Target, title string) (folderID string, err error)   // タイトルが同じなら何も送らない
+func PullFolder(c *api.Client, f *api.Content, dir string, children []MetaChild) error
 ```
 
 - `Push` は判定をしません。渡された `Target` をそのまま実行します。図がそろっているかの確かめは、ページに書き込む前にします。

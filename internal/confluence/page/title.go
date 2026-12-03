@@ -17,7 +17,8 @@ var (
 //
 //   - ok は、先頭が <title> だったか。文字が空でも true（<title> はタイトルの場所なので、必ず本文から除く）
 //   - title は、参照を HTMLDecode で戻し、空白の続きを 1 つに詰め、前後の空白を除いたもの
-//   - rest は、<title> を除いた本文。ok が false なら、BOM だけを除いた本文
+//   - rest は、<title> と、その直後の改行 1 つ（\n か \r\n）を除いた本文。FormatTitle が足した 1 行を、
+//     ちょうど取り除く（書き出して取り込んでも、本文の先頭に改行が増えない）。ok が false なら、BOM だけを除いた本文
 //
 // 先頭の <h1> はタイトルとして読まない（本文の見出し）。
 func ParseTitle(body string) (title, rest string, ok bool) {
@@ -33,7 +34,13 @@ func ParseTitle(body string) (title, rest string, ok bool) {
 		return "", body, false
 	}
 	title = strings.Join(strings.Fields(HTMLDecode(after[:end])), " ")
-	return title, after[end+len("</title>"):], true
+	rest = after[end+len("</title>"):]
+	if r, ok := strings.CutPrefix(rest, "\r\n"); ok {
+		rest = r
+	} else {
+		rest = strings.TrimPrefix(rest, "\n")
+	}
+	return title, rest, true
 }
 
 // FormatTitle は書き出すときの先頭の 1 行（改行まで）。

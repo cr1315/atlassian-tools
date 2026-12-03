@@ -10,7 +10,9 @@ func TestParseTitle(t *testing.T) {
 		wantRest  string
 		wantOK    bool
 	}{
-		{"ふつう", "<title>手順</title>\n<p>x</p>", "手順", "\n<p>x</p>", true},
+		{"ふつう", "<title>手順</title>\n<p>x</p>", "手順", "<p>x</p>", true},
+		{"改行は 1 つだけ除く", "<title>手順</title>\n\n<p>x</p>", "手順", "\n<p>x</p>", true},
+		{"CRLF", "<title>手順</title>\r\n<p>x</p>", "手順", "<p>x</p>", true},
 		{"BOM と空白", "\uFEFF \n<title>手順</title><p>x</p>", "手順", "<p>x</p>", true},
 		{"属性", `<title lang="ja">手順</title><p>x</p>`, "手順", "<p>x</p>", true},
 		{"参照", "<title>A &amp; B &lt;C&gt; &quot;D&quot; &apos;E&apos; &#12354;&#x3042; &nbsp;</title>", `A & B <C> "D" 'E' ああ &nbsp;`, "", true},
