@@ -127,4 +127,4 @@ unset TOKEN
 | モジュールの名前 | 決めた | `github.com/cr1315/atlassian-tools` |
 | フォルダの名前の変更・タイトルの重複 | 決めた | [10_requirement.md の 8 章](10_requirement.md#8-扱わないこと決めていないこと)（Gate 0、2026-12-03） |
 | メッセージの言語・変わっていない本文・429 の上限 | 決めた | [10_requirement.md の 8 章](10_requirement.md#8-扱わないこと決めていないこと)（Gate 0、2026-12-03） |
-| `direct-children` の並びと画面の並び | 確かめ中 | API は `childPosition` の昇順。画面と同じかは人が見る |
+| `direct-children` の並びと画面の並び | 確かめた | `childPosition` の昇順で、左のツリーと同じ（[20_design.md の 3.2](20_design.md#32--internalconfluenceapi)） |

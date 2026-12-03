@@ -142,7 +142,7 @@ type HTTPError struct { Method, URL string; Status int; Body string }
 - **フォルダの下にページを作るときは v1 の `POST content` を使います。** v2 の `POST /pages` に `parentId` でフォルダを渡すと失敗した、という報告がある（2024 年）ためです。シェル版で、v1 の `ancestors` にフォルダの ID を渡して作れることは確かめています。
 - v2 のページ送りはカーソルです（応答の `_links.next`、または `Link` ヘッダー）。v1 の `start`・`size` とは別の関数にします。
 - **`_links.next` のつなぎ先が v1 と v2 で違います**（本物で確かめた。2026-12-03）。v1 は `/rest/api/...` で、`_links.base`（`https://<ホスト>/wiki`）につなぎます。v2 は `/wiki/api/v2/...` で、ホスト（`https://<ホスト>`）につなぎます。v2 の next を base につなぐと `/wiki/wiki/...` になり、404 になります。
-- `direct-children` の並びは `childPosition` の昇順です（カーソルの中身も `contentOrder: child-position`）。書き出しの `children` の順は、この並びをそのまま使います。
+- `direct-children` の並びは `childPosition` の昇順です（カーソルの中身も `contentOrder: child-position`）。これは画面の左のツリーの並びと同じです（2026-12-03 に確かめた。フォルダを開いたときの右側の一覧は、フォルダが先に並ぶので別の並び）。画面で並べ替えたり動かしたりすると `childPosition` が変わり、版は上がりません。書き出しの `children` の順は、この並びをそのまま使います。
 - v2 のフォルダは、作るときにスペースの数値の ID（`spaceId`）が要ります。親のページかフォルダを v2 で読んで取ります。
 - multipart のファイル名は `mime/multipart` がそのまま UTF-8 で書くので、シェル版の「ASCII の名前の写しを上げて filename= を渡す」工夫は要りません。
 
