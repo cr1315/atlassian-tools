@@ -137,7 +137,7 @@ type HTTPError struct { Method, URL string; Status int; Body string }
 | `UpdatePage(id, title, version, message, body)` | `PUT /wiki/rest/api/content/{id}` |
 
 - JSON の型（`Page`・`Attachment`・`PageRef`）はこのパッケージに置き、上の層には API の JSON の形を見せません。
-- v2 に替えるときは、このパッケージの中だけを直します（10_requirement.md の 8 章）。
+- v2 に替えるときは、このパッケージの中だけを直します（[10_requirement.md の 8 章](10_requirement.md#8-扱わないこと決めていないこと)）。
 - **子の一覧は v2 を使います。** v1 の `content/{id}/child/page` にはフォルダが出てこないためです（シェル版の `export -r` は、ページの下のフォルダを落としていたはず）。v2 の `direct-children` は、子の種類（`type`）・ID・タイトルだけを返すので、ページの中身は v1 の `GetPage` で読みます。
 - **フォルダの下にページを作るときは v1 の `POST content` を使います。** v2 の `POST /pages` に `parentId` でフォルダを渡すと失敗した、という報告がある（2024 年）ためです。シェル版で、v1 の `ancestors` にフォルダの ID を渡して作れることは確かめています。
 - v2 のページ送りはカーソルです（応答の `_links.next`、または `Link` ヘッダー）。v1 の `start`・`size` とは別の関数にします。
@@ -181,7 +181,7 @@ func PullFolder(ctx context.Context, c *api.Client, f *api.Folder, dir string) e
 ### 3.4 ② `internal/confluence/bulk` と `internal/confluence/archive`
 
 ```go
-// archive：アーカイブの形（10_requirement.md の 4 章）
+// archive：アーカイブの形（changelog/20261201_initial_commit/10_requirement.md の 4 章）
 type Kind int                                   // KindPage / KindFolder
 type Name struct { Kind Kind; Prefix, Rest string }
 func ParseName(filename string) (Name, error)   // .page.zip / .folder.zip を読む（初版にある）
@@ -190,7 +190,7 @@ type Unpacked struct { Kind Kind; Dir string; Children []string }   // 展開し
 func Unpack(zipPath, tmp string) (*Unpacked, error)   // 1 段だけ展開する（子のアーカイブは展開しない）
 func Pack(dir string, children []string, out string) error          // ページ（フォルダ）のフォルダと、子のアーカイブから作る
 
-// bulk：何が正か（10_requirement.md の 3.3）
+// bulk：何が正か（changelog/20261201_initial_commit/10_requirement.md の 3.3）
 type Kind int                                   // IntoPage（-u） / UnderParent（-p・子）
 func DecideTitle(override string, u *archive.Unpacked, name archive.Name, k Kind) (string, error)
 func DecideTarget(ctx context.Context, c *api.Client, k Kind, ref string, u *archive.Unpacked, title string) (page.Target, error)
@@ -236,9 +236,9 @@ flowchart LR
   - 受けた要求を記録し、「添付を上げたか」「作ったか」をテストから見られるようにする。
   - v2 のフォルダ（作成・取得）と `direct-children`（ページ・フォルダ・ホワイトボードが混ざる。カーソルのページ送りも 2 件ずつ）を持つ。
   - フォルダに本文の項目を持たせない（本文を送ってきたらテストを落とす）。
-- **結合のテスト**は、10_requirement.md の 9 章の場合を 1 つずつ書きます。シェル版の PowerShell のテスト（モックに対する 50 ほどの確かめ）を、そのまま移せる粒度です。
+- **結合のテスト**は、[10_requirement.md の 9 章](10_requirement.md#9-受け入れの基準)の場合を 1 つずつ書きます。シェル版の PowerShell のテスト（モックに対する 50 ほどの確かめ）を、そのまま移せる粒度です。
 - **CI** は ubuntu・windows・macos で `go test ./...` を流します。Windows でのパスと名前（日本語、空白、`;` `,`）は、ここで確かめます。
-- 本物の Confluence に対する確かめ（10_requirement.md の 9 章の 2 と 3）は、手で流します。CI には入れません（秘密と、公開のリポジトリの都合）。
+- 本物の Confluence に対する確かめ（[10_requirement.md の 9 章](10_requirement.md#9-受け入れの基準)の 2 と 3）は、手で流します。CI には入れません（秘密と、公開のリポジトリの都合）。
 
 ## 5. 開発の環境
 
@@ -354,7 +354,7 @@ flowchart TB
 - 入口の関数は、引数をそのまま渡すだけにします。PowerShell の `-Url` のような長い名前は、`atc` の名前（`--url`）に合わせて変わります。スキル create-confluence-page の使い方の説明も、そのときに直します。
 - 移す順番
 
-  1. `atc` を作り、10_requirement.md の 9 章の 1 を通す
+  1. `atc` を作り、[10_requirement.md の 9 章](10_requirement.md#9-受け入れの基準)の 1 を通す
   2. 本物の Confluence で 9 章の 2 と 3 を確かめる
   3. rayrc の install と入口を `atc` に替える
   4. シェル版の 4 層（`api` / `page` / `bulk` の `.zsh` と `.ps1`）を消す。`refactoring.md` は歴史として残す
@@ -370,6 +370,6 @@ flowchart TB
 - **一覧は必ずページ送りをたどる**。添付が 100 件を超えるページもある。
 - **フォルダ**（2026-12-01 に、公式の v2 の資料と報告で確かめた）
   - 子の一覧は v2 の `pages/{id}/direct-children`・`folders/{id}/direct-children`。ページ・フォルダ・ホワイトボード・データベース・Smart Link が返る。v1 の子の一覧には、フォルダが出てこない。
-  - v2 のフォルダの API は、作成・取得・削除が中心で、**更新（名前の変更）がない**という報告がある（CONFCLOUD-84275）。2026-12-03 の v2 の資料にも `PUT /folders/{id}` はない。名前の変更は、v1 の `PUT content/{id}`（`type: "folder"`）でできることを本物で確かめた（10_requirement.md の 8 章）。
+  - v2 のフォルダの API は、作成・取得・削除が中心で、**更新（名前の変更）がない**という報告がある（CONFCLOUD-84275）。2026-12-03 の v2 の資料にも `PUT /folders/{id}` はない。名前の変更は、v1 の `PUT content/{id}`（`type: "folder"`）でできることを本物で確かめた（[10_requirement.md の 8 章](10_requirement.md#8-扱わないこと決めていないこと)）。
   - v2 の `POST /pages` で親にフォルダを渡すと失敗した、という報告がある（2024 年）。ページの作成は v1 を使う。
-- **シェル版のテストの台本**（PowerShell のモックと、本物の curl.exe をローカルの TCP リスナーに向ける確かめ）は、rayrc のリポジトリには入れていない。どの場合を確かめたかは、10_requirement.md の 9 章に移した。
+- **シェル版のテストの台本**（PowerShell のモックと、本物の curl.exe をローカルの TCP リスナーに向ける確かめ）は、rayrc のリポジトリには入れていない。どの場合を確かめたかは、[10_requirement.md の 9 章](10_requirement.md#9-受け入れの基準)に移した。

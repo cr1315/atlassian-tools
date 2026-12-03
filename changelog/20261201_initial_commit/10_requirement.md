@@ -293,7 +293,7 @@ Confluence Cloud のフォルダは、ページとは別のコンテンツの種
 | REST API | v1 の `content`（v2 の `pages` もある） | 作るのは v2 の `folders`。読む・名前を変えるのは v1 の `content/{id}` でもできる。v1 の `child/page` には出てこない |
 
 - フォルダの ID は、v1 の子の一覧（`content/{id}/child/page`）と、作るときの親（`ancestors`）で、ページの ID と同じように使える（シェル版で確かめた）。
-- 本物で確かめたこと（2026-12-03、30_plan.md の 0-4）：
+- 本物で確かめたこと（2026-12-03、[30_plan.md の 0-4](30_plan.md#phase-0立ち上げ)）：
   - フォルダの JSON（`GET /wiki/api/v2/folders/{id}`）のキーは `id`・`type`・`title`・`parentId`・`parentType`・`position`・`spaceId`・`status`・`version`・`authorId`・`ownerId`・`createdAt`・`_links`。**本文（`body`）はない**。`?body-format=storage` を付けると 404。版（`version.number`）はある。
   - v1 の `GET /wiki/rest/api/content/{id}` はフォルダも読め、`type: "folder"` と `ancestors` を返す。
   - フォルダとページの直下の子は `folders/{id}/direct-children`・`pages/{id}/direct-children` で読め、ページ・フォルダ・ホワイトボード・データベース・Smart Link が返る（公式の v2 の資料）。並びは `childPosition` の昇順。
