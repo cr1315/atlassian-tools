@@ -99,24 +99,31 @@ type Ref struct { Site Site; ID string }
 func ResolveRef(s string) (Ref, error)
 
 // 認証。.netrc の行から探し、なければ端末で入力を求める
-type Credentials struct { Email, Token string }
+type Credentials struct { Email, Token string }                               // String・GoString でトークンを伏せる
+type Prompter interface { IsTerminal() bool; Prompt(label string) (string, error); PromptSecret(label string) (string, error) }
 func LookupNetrc(lines []netrc.Line, host, login string) (netrc.Line, bool)   // login が空なら machine だけで当てる
 func ResolveCredentials(host, emailFlag string, lines []netrc.Line, prompt Prompter) (Credentials, error)
 
-// HTTP。Basic 認証、User-Agent、タイムアウト、4xx/5xx を error に、429 は Retry-After を見て待つ
-type Client struct { Site Site; HTTP *http.Client; cred Credentials }
-func (c *Client) Do(ctx context.Context, req *http.Request) (*http.Response, error)
-func (c *Client) GetJSON(ctx context.Context, path string, v any) error
+// HTTP。Basic 認証、User-Agent、タイムアウト（ヘッダーまで 60 秒）、4xx/5xx を error に、429 は Retry-After を見て待つ
+type Client struct { Site Site; HTTP *http.Client; UserAgent string; cred Credentials }   // String・GoString でトークンを伏せる
+func NewClient(site Site, cred Credentials, userAgent string) *Client
+func (c *Client) NewRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) // path は /wiki/...
+func (c *Client) Do(req *http.Request) (*http.Response, error)        // Site 以外のホストには送らない
+func (c *Client) DoJSON(ctx context.Context, method, path string, in, out any) error
+func (c *Client) GetJSON(ctx context.Context, path string, out any) error
 
-// ページ送り（start と size、_links.next）
-func Paginate[T any](ctx context.Context, c *Client, path string) ([]T, error)
+// ページ送り（_links.next をたどる）。v1 は _links.base に、v2 はホストにつなぐ（3.2）
+func PaginateV1[T any](ctx context.Context, c *Client, path string) ([]T, error)
+func PaginateV2[T any](ctx context.Context, c *Client, path string) ([]T, error)
 
-// エラー：HTTP の状態と、応答の本文の先頭（秘密は含まない）を持つ
+// エラー：HTTP の状態と、応答の本文の先頭（1KB。秘密は含まない）を持つ
 type HTTPError struct { Method, URL string; Status int; Body string }
+func IsStatus(err error, status int) bool
 ```
 
 - `.netrc` は ① cli が `netrc.Read()` で読み、行を `ResolveCredentials` に渡します。`ResolveCredentials` はファイルを触らないので、テストでは行を並べるだけで済みます。端末は `Prompter` の interface で受け取り、テストで差し替えます。
-- `Credentials` は `String()` / `GoString()` でトークンを伏せ、`%v` で出しても漏れないようにします。
+- `Credentials` は `String()` / `GoString()` でトークンを伏せ、`%v` で出しても漏れないようにします。`Client` にも同じものを付けます。fmt は、公開していないフィールド（`cred`）の `String()` を呼ばないためです（付けないと `%v` でトークンが出ることを確かめた）。
+- 429 で送り直せるのは、本文を作り直せる要求（`req.GetBody` がある）だけです。添付を上げる multipart は、`bytes.Buffer` などに組み立ててから送ります。
 
 ### 3.2 ④ `internal/confluence/api`
 

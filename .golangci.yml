@@ -13,7 +13,9 @@ linters:
     errcheck:
       # メッセージを標準出力・標準エラー出力に書くところ。書けなくても打つ手がない。
       # ファイルに書くときは fmt.Fprint* を使わず、os.WriteFile や io.Copy の戻り値を見る。
+      # 応答の本文（io.ReadCloser）の Close も同じ。書いたファイル（*os.File）の Close は外さない。
       exclude-functions:
+        - (io.ReadCloser).Close
         - fmt.Fprint
         - fmt.Fprintf
         - fmt.Fprintln
