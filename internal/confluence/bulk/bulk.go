@@ -23,6 +23,24 @@ type ImportOptions struct {
 	Log     io.Writer // 進み具合。nil なら出さない
 }
 
+// CheckArchives は、取り込むアーカイブの名前（.page.zip / .folder.zip）と、ファイルがあるかを確かめる。
+// Confluence に問い合わせる前に、① cli が呼ぶ。中身は Import が展開するときに確かめる。
+func CheckArchives(paths []string) error {
+	for _, p := range paths {
+		if _, err := archive.ParseName(p); err != nil {
+			return err
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			return fmt.Errorf("アーカイブを開けません: %w", err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("アーカイブがファイルではありません: %s", p)
+		}
+	}
+	return nil
+}
+
 // Import はアーカイブ zipPath を into に取り込み、子（children/）も同じ決まりで取り込む。
 // 入れたページ（フォルダ）の ID を返す。途中で失敗しても巻き戻さない（もう一度流せば、ID かタイトルで当たる）。
 func Import(ctx context.Context, c *api.Client, zipPath string, into Into, o ImportOptions) (string, error) {
