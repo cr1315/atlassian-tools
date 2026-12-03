@@ -4,7 +4,7 @@ Atlassian Cloud（今は Confluence）のページとフォルダを、手元の
 
 | バイナリ | 製品 | 状態 |
 |---|---|---|
-| `atc` | Confluence | 作っているところ |
+| `atc` | Confluence | 0.1.0 の準備中（本物での確かめ待ち） |
 | `atj` | Jira | 予定 |
 
 ```bash

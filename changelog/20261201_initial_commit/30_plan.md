@@ -114,6 +114,27 @@ unset TOKEN
 - rayrc（別のリポジトリ）：install（`libs/bin/` に入れる）と、入口の関数（`Import-ConfluencePage` → `atc import` など）。
 - Claude のスキル create-confluence-page：zip の作り方を `.page.zip`（子は `children/`）に直す。
 
+## 進み具合（2026-12-03）
+
+- Phase 0〜7 は済み。どの Phase も `make check` を通してコミットした。
+- Gate 7 の前に、Claude がテスト用のフォルダ（`test-folder-root`）の下で、本物に向けて試した。
+  - フォルダ・ページ・孫を含む木を `export -r` → 何も変えずに `import -u`：新しいページもフォルダもできない。ページは版 + 1、タイトルが同じフォルダには何も送らない。
+  - マクロ（info・code）と、名前に `;` `,` を含む図のあるページを `import -p` で作成 → もう一度流すと、タイトルで当たって更新し、図は上げない。
+  - そのページを書き出す → 何も変えずに取り込む → もう一度書き出す：`page.xhtml` と図は同じ。ただし、**最初に作ったときは Confluence が本文を整え直す**（`ac:macro-id`・`ac:schema-version`・`ri:version-at-save` を足す）。そのため、手で書いた本文は、1 回目の書き出しとは同じにならない。
+  - 書き出したアーカイブの権限が 0600 だったので、0644 に直した。
+- 残っているのは Gate 7（人）と Phase 8。
+
+## 残っていること
+
+| こと | 中身 |
+|---|---|
+| 変わっていない本文でも版が上がる | 上の試しで、最初の保存のあとは往復しても本文が同じと分かった。「同じなら送らない」にできる（[10_requirement.md の 8 章](10_requirement.md#8-扱わないこと決めていないこと)の見直し） |
+| ほかのページの添付への参照 | `<ri:attachment ri:filename="x"><ri:page …/></ri:attachment>` も、手元に図があることを求めてしまう（シェル版と同じ） |
+| 大文字・小文字だけが違う添付 | Windows・macOS（大文字・小文字を区別しないファイルシステム）で書き出すと、ファイルが重なる |
+| 決まったファイル名の重複 | `archive.PageBody` と `page.BodyFile` など、同じ名前の定数が 2 か所にある（初版から） |
+| メディアのホストへの Authorization | 添付を取りに行くとき、別のドメインへのリダイレクトで `Authorization` を落とすのは Go の振る舞いに頼っていて、テストでは確かめていない |
+| CI の Windows・macOS | 手元では `GOOS` を替えた `go vet` と、Windows 向けのテストのビルドだけ。テストを流すのは CI が初めて |
+
 ## 決めたこと・決めていないこと
 
 | 項目 | 状態 | 中身 |
