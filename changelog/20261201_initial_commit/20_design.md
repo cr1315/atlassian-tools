@@ -150,7 +150,13 @@ func IsStatus(err error, status int) bool
 - v2 のページ送りはカーソルです（応答の `_links.next`、または `Link` ヘッダー）。v1 の `start`・`size` とは別の関数にします。
 - **`_links.next` のつなぎ先が v1 と v2 で違います**（本物で確かめた。2026-12-03）。v1 は `/rest/api/...` で、`_links.base`（`https://<ホスト>/wiki`）につなぎます。v2 は `/wiki/api/v2/...` で、ホスト（`https://<ホスト>`）につなぎます。v2 の next を base につなぐと `/wiki/wiki/...` になり、404 になります。
 - `direct-children` の並びは `childPosition` の昇順です（カーソルの中身も `contentOrder: child-position`）。これは画面の左のツリーの並びと同じです（2026-12-03 に確かめた。フォルダを開いたときの右側の一覧は、フォルダが先に並ぶので別の並び）。画面で並べ替えたり動かしたりすると `childPosition` が変わり、版は上がりません。書き出しの `children` の順は、この並びをそのまま使います。
-- v2 のフォルダは、作るときにスペースの数値の ID（`spaceId`）が要ります。親のページかフォルダを v2 で読んで取ります。
+- v2 のフォルダは、作るときにスペースの数値の ID（`spaceId`）が要ります。親のページかフォルダを v2 で読んで取ります（v1 の `expand=space` の `space.id` でも取れる）。
+- 本物の添付（2026-12-03 に確かめた）：
+  - 上げる（`PUT child/attachment`）と、同じ名前があれば同じ ID のまま版が上がり、コメントも替わる。ページの版は上がらない。
+  - 一覧の `expand=metadata` で `metadata.comment`・`metadata.mediaType` が取れる（`extensions` にも同じものがある）。
+  - `_links.download` は `/rest/api/content/{ページ}/child/attachment/{添付}/download` の形で、base（`/wiki`）につなぐ。取りに行くと 302 で `api.media.atlassian.com` の一時的なトークン付きの URL に飛ぶ。Go の `http.Client` は、別のドメインへ飛ぶときに `Authorization` を落とす。
+  - 消す（`DELETE content/{添付 ID}`）と 204 で、一覧から消える。同じ名前で上げ直すと、新しい ID の添付になる。
+  - 名前に日本語・空白・`;` `,` を含んでも、multipart の `filename` のまま上がる。
 - multipart のファイル名は `mime/multipart` がそのまま UTF-8 で書くので、シェル版の「ASCII の名前の写しを上げて filename= を渡す」工夫は要りません。
 
 ### 3.3 ③ `internal/confluence/page`
