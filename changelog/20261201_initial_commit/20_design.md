@@ -206,22 +206,25 @@ func Pack(dir string, children []string, out string) error          // ページ
 
 // bulk：何が正か（changelog/20261201_initial_commit/10_requirement.md の 3.3）
 type Kind int                                   // IntoPage（-u） / UnderParent（-p・子）
+type Into struct { Kind Kind; ID string; ParentKind api.Kind }   // ID は -u のページか親。ParentKind は親の種類（子の一覧を読むため）
 func DecideTitle(override string, u *archive.Unpacked, name archive.Name, k Kind) (string, error)
-func DecideTarget(ctx context.Context, c *api.Client, k Kind, ref string, u *archive.Unpacked, title string) (page.Target, error)
+func DecideTarget(ctx context.Context, c *api.Client, into Into, u *archive.Unpacked, title string) (page.Target, error)
 
-type ImportOptions struct { Title, Message string; Prune bool }
-func Import(ctx context.Context, c *api.Client, zipPath string, k Kind, ref string, o ImportOptions) (id string, err error)
+type ImportOptions struct { Title, Message string; Prune bool; Log io.Writer }
+func Import(ctx context.Context, c *api.Client, zipPath string, into Into, o ImportOptions) (id string, err error)
 
-type ExportOptions struct { Force, Recursive bool }
-func Export(ctx context.Context, c *api.Client, id, outDir string, o ExportOptions) error           // ページかフォルダ
-func ExportChildren(ctx context.Context, c *api.Client, parentID, outDir string, o ExportOptions) error
+type ExportOptions struct { Force, Recursive bool; Log io.Writer }
+func Export(ctx context.Context, c *api.Client, id, outDir string, o ExportOptions) (path string, err error)           // ページかフォルダ
+func ExportChildren(ctx context.Context, c *api.Client, parentID, outDir string, o ExportOptions) (paths []string, err error)
 ```
 
 - **入れ子のアーカイブは、1 段ずつ展開します。** 親を展開して書き込み、ID が決まってから子を 1 つずつ展開して書き込みます。一度に全部を展開しないのは、子の入れ先が親を書き込むまで決まらないためと、作業フォルダを小さく保つためです。
 - **書き出しは、葉から作ります。** 子孫を一時フォルダに書き出してアーカイブにし、それを親の `children/` に入れてから、親のアーカイブを作ります。
 - 展開：`os.MkdirTemp` の下に、`defer os.RemoveAll`。名前が `..` で外に出るもの、絶対パスのものは止めます。Go の `archive/zip` は、UTF-8 の印のない名前もバイトのまま読むので、Info-ZIP の zip の UTF-8 の名前はそのまま正しく読めます。
 - 作成：`zip.Writer` で、相対パス（`/` 区切り）で入れます。名前が ASCII でなければ、Go が UTF-8 の印を付けます。中のアーカイブは圧縮しない（`zip.Store`）。
-- DecideTarget は、種類（ページかフォルダ）も合わせて当てます。同じタイトルのページとフォルダが親の直下にあっても、取り違えません。
+- DecideTarget は、種類（ページかフォルダ）も合わせて当てます。同じタイトルのページとフォルダが親の直下にあっても、取り違えません。親の直下に、同じ種類・同じタイトルのものが 2 つあれば（フォルダの名前の変更では起こりうる）、どちらにも入れずに止めます。
+- 子を取り込む順番は、親の `page.json` の `children` の順です。`children` の項目と子のアーカイブは、書き出したときの名前（`<ID>_<名前>`）の先頭の数字と種類で突き合わせます。これは並べるためだけで、入れ先は DecideTarget が決めます。合わないものは、その後ろに名前の順で並べます。
+- 書き出しは、一時フォルダで葉から作り、出力フォルダの隣の一時ファイルに書いてから名前を変えます。途中で止まっても、半端なアーカイブを残しません。`-p` では、書き始める前に、すべての子の名前がまだないかを確かめます。
 
 ### 3.5 ① `internal/confluence/cli`
 
