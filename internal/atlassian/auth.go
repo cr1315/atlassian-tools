@@ -6,7 +6,7 @@ import (
 	"github.com/cr1315/atlassian-tools/internal/netrc"
 )
 
-// LookupNetrc は .netrc の行から、host の最初の行を探す（docs/10_requirement.md の 3.5）。
+// LookupNetrc は .netrc の行から、host の最初の行を探す（10_requirement.md の 3.5）。
 //
 //   - machine の大文字・小文字は区別しない
 //   - login が空でなければ、login も同じ（大文字・小文字も同じ）行だけを見る（curl と同じ）

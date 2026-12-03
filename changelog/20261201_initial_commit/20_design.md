@@ -27,10 +27,9 @@ atlassian-tools/
 │   │   ├── page/                   ③ ページのフォルダ ⇔ Confluence のページ 1 枚（フォルダ 1 つも）
 │   │   └── api/                    ④ Confluence の REST API（v1 のページ、v2 のフォルダと子の一覧）
 │   └── testutil/fakeconfluence/    テスト用の偽の Confluence（httptest）
-├── docs/
-│   ├── 10_requirement.md           何を作るか
-│   ├── 20_design.md                どう作るか（この文書）
-│   └── 30_plan.md                  作る順番（Claude Code への指示書）
+├── changelog/<日付>_<作業>/        作業の記録（要件・設計・作る順番。作業のあとで大事な決定だけに縮める）
+│   └── 20261201_initial_commit/{10_requirement,20_design,30_plan}.md
+├── docs/                           （のちに）利用者向けの文書（紹介・使い方・インストール）
 ├── .devcontainer/{devcontainer.json,post-create.sh}
 ├── .github/workflows/{ci.yml,release.yml}
 ├── .golangci.yml
@@ -129,6 +128,7 @@ type HTTPError struct { Method, URL string; Status int; Body string }
 | `DirectChildren(kind, id)` | v2：`GET /wiki/api/v2/pages/{id}/direct-children` か `GET /wiki/api/v2/folders/{id}/direct-children`（ページ・フォルダ・ホワイトボードなど。カーソルでページ送り） |
 | `GetFolder(id)` | v2：`GET /wiki/api/v2/folders/{id}` |
 | `CreateFolder(spaceID, parentID, title)` | v2：`POST /wiki/api/v2/folders` |
+| `RenameFolder(id, title, version)` | `PUT /wiki/rest/api/content/{id}`（`type: "folder"`・`title`・`version.number`。本文は送らない） |
 | `Attachments(id)` | `GET /wiki/rest/api/content/{id}/child/attachment?limit=100&expand=metadata&start=` |
 | `Download(link, w)` | `GET /wiki{_links.download}` |
 | `UploadAttachment(id, name, r, comment)` | `PUT /wiki/rest/api/content/{id}/child/attachment`（multipart：`file`・`comment`・`minorEdit=true`、ヘッダー `X-Atlassian-Token: no-check`） |
@@ -141,6 +141,8 @@ type HTTPError struct { Method, URL string; Status int; Body string }
 - **子の一覧は v2 を使います。** v1 の `content/{id}/child/page` にはフォルダが出てこないためです（シェル版の `export -r` は、ページの下のフォルダを落としていたはず）。v2 の `direct-children` は、子の種類（`type`）・ID・タイトルだけを返すので、ページの中身は v1 の `GetPage` で読みます。
 - **フォルダの下にページを作るときは v1 の `POST content` を使います。** v2 の `POST /pages` に `parentId` でフォルダを渡すと失敗した、という報告がある（2024 年）ためです。シェル版で、v1 の `ancestors` にフォルダの ID を渡して作れることは確かめています。
 - v2 のページ送りはカーソルです（応答の `_links.next`、または `Link` ヘッダー）。v1 の `start`・`size` とは別の関数にします。
+- **`_links.next` のつなぎ先が v1 と v2 で違います**（本物で確かめた。2026-12-03）。v1 は `/rest/api/...` で、`_links.base`（`https://<ホスト>/wiki`）につなぎます。v2 は `/wiki/api/v2/...` で、ホスト（`https://<ホスト>`）につなぎます。v2 の next を base につなぐと `/wiki/wiki/...` になり、404 になります。
+- `direct-children` の並びは `childPosition` の昇順です（カーソルの中身も `contentOrder: child-position`）。書き出しの `children` の順は、この並びをそのまま使います。
 - v2 のフォルダは、作るときにスペースの数値の ID（`spaceId`）が要ります。親のページかフォルダを v2 で読んで取ります。
 - multipart のファイル名は `mime/multipart` がそのまま UTF-8 で書くので、シェル版の「ASCII の名前の写しを上げて filename= を渡す」工夫は要りません。
 
@@ -227,8 +229,10 @@ flowchart LR
 
 - **偽の Confluence**（`internal/testutil/fakeconfluence`）：`httptest.Server` に、ページの木・版・添付をメモリで持たせます。シェル版のモックと同じ振る舞いにします。
   - 一覧のページ送りは 2 件ずつ（ページ送りのたどり方を確かめるため）。
-  - 同じタイトルのページを作ると 400。
-  - 版が今の版 + 1 でなければ 409。
+  - 同じスペースで、同じ種類（ページどうし・フォルダどうし）の同じタイトルを作ると 400。ページとフォルダは同じタイトルを持てる。ページの名前を、同じスペースの別のページと同じタイトルに変えると 400。フォルダの名前の変更は重複を止めない（本物と同じ）。
+  - 版が今の版 + 1 でなければ 409（ページもフォルダも。本物は「+ 2 以上」も 409）。
+  - フォルダは v1 の `GET`・`PUT content/{id}`（`type: "folder"`）でも読める・名前を変えられる。v1 の `child/page` にはフォルダを出さない。
+  - `_links.next` は、v1 は base からの相対、v2 はホストからの相対（本物と同じ）。
   - 受けた要求を記録し、「添付を上げたか」「作ったか」をテストから見られるようにする。
   - v2 のフォルダ（作成・取得）と `direct-children`（ページ・フォルダ・ホワイトボードが混ざる。カーソルのページ送りも 2 件ずつ）を持つ。
   - フォルダに本文の項目を持たせない（本文を送ってきたらテストを落とす）。
@@ -366,6 +370,6 @@ flowchart TB
 - **一覧は必ずページ送りをたどる**。添付が 100 件を超えるページもある。
 - **フォルダ**（2026-12-01 に、公式の v2 の資料と報告で確かめた）
   - 子の一覧は v2 の `pages/{id}/direct-children`・`folders/{id}/direct-children`。ページ・フォルダ・ホワイトボード・データベース・Smart Link が返る。v1 の子の一覧には、フォルダが出てこない。
-  - v2 のフォルダの API は、作成・取得・削除が中心で、**更新（名前の変更）がない**という報告がある（CONFCLOUD-84275）。実装の前に、今の資料で確かめる。
+  - v2 のフォルダの API は、作成・取得・削除が中心で、**更新（名前の変更）がない**という報告がある（CONFCLOUD-84275）。2026-12-03 の v2 の資料にも `PUT /folders/{id}` はない。名前の変更は、v1 の `PUT content/{id}`（`type: "folder"`）でできることを本物で確かめた（10_requirement.md の 8 章）。
   - v2 の `POST /pages` で親にフォルダを渡すと失敗した、という報告がある（2024 年）。ページの作成は v1 を使う。
 - **シェル版のテストの台本**（PowerShell のモックと、本物の curl.exe をローカルの TCP リスナーに向ける確かめ）は、rayrc のリポジトリには入れていない。どの場合を確かめたかは、10_requirement.md の 9 章に移した。

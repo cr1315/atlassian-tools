@@ -18,7 +18,7 @@ var (
 	reSegment = regexp.MustCompile(`^[a-z0-9-]+$`) // edit-v2 のように読み飛ばす部分
 )
 
-// ResolveRef はページかフォルダの URL を読む（docs/10_requirement.md の 3.2）。
+// ResolveRef はページかフォルダの URL を読む（10_requirement.md の 3.2）。
 //
 //   - https://<ホスト>/wiki/.../pages/<数字>/... か .../folder/<数字>：pages と folder のうち先に出てくる方の後ろで、
 //     最初の数字だけの部分。英小文字・数字・「-」だけの部分（edit-v2、123abc）は読み飛ばす

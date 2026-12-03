@@ -36,4 +36,4 @@ VS Code の dev container で開きます（GOPATH もキャッシュもコン�
 make help
 ```
 
-文書は `docs/` にあります（要件、設計、作る順番）。
+要件・設計・作る順番は [changelog/20261201_initial_commit/](changelog/20261201_initial_commit/) にあります（作業の記録。利用者向けの文書は、のちに `docs/` に置く）。

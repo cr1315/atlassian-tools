@@ -33,7 +33,7 @@ const usage = `atc — Confluence Cloud のページとフォルダを、手元�
   ~/.netrc（Windows はホームの _netrc を先に見る。NETRC で場所を変えられる）
   machine <ホスト名> login <メールアドレス> password <API トークン>
 
-詳しくは docs/10_requirement.md を参照。
+詳しくは https://github.com/cr1315/atlassian-tools を参照。
 `
 
 // Main は atc の本体。テストからも直接呼べるように、入出力と終わり方を引数と戻り値にしている。
@@ -52,7 +52,7 @@ func Main(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 		fmt.Fprintf(stdout, "atc %s\n", version)
 		return ExitOK
 	case "import", "export":
-		fmt.Fprintf(stderr, "atc %s: まだ作っていません（docs/30_plan.md）\n", args[0])
+		fmt.Fprintf(stderr, "atc %s: まだ作っていません\n", args[0])
 		return ExitError
 	default:
 		fmt.Fprintf(stderr, "atc: 知らないコマンドです: %s\n\n%s", args[0], usage)

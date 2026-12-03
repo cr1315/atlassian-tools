@@ -1,4 +1,4 @@
-// Package archive は、アーカイブ（.page.zip / .folder.zip）の形の決まり（docs/10_requirement.md の 4 章）。
+// Package archive は、アーカイブ（.page.zip / .folder.zip）の形の決まり（10_requirement.md の 4 章）。
 // 名前の読み書き、中のファイルの配置、展開と作成を持つ。
 //
 // ② bulk の一部。これを import してよいのは internal/confluence/bulk だけ（③ page はアーカイブを知らない）。

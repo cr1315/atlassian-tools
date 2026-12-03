@@ -10,7 +10,7 @@
 - **秘密を出さない。** トークンを、引数・ログ・エラーメッセージ・テストの出力に出さない。`Credentials` は `%v` で出しても伏せる。
 - **依存を増やさない。** 外部のモジュールは `github.com/spf13/pflag` と `golang.org/x/term` だけ。ほかが要りそうなら 🚦 で相談する。`internal/netrc` は Go 本体から写したもの（依存ではない。20_design.md の 1 章）。
 - **層を守る。** 依存は ① cli → ② bulk（と archive）→ ③ page → ④ api → ④ atlassian → netrc の向きだけ（① cli は `.netrc` を読むために netrc も import する）。`archive` を import してよいのは `bulk` だけ。判定（タイトル・入れ先）は `bulk` の 2 つの関数だけで行う。
-- **決まりを変えない。** 要件と違う動きが要りそうなら、実装で埋めずに 🚦 で相談する。決まったら、先に `docs/` を直してから実装する。
+- **決まりを変えない。** 要件と違う動きが要りそうなら、実装で埋めずに 🚦 で相談する。決まったら、先に 10_requirement.md・20_design.md を直してから実装する。
 - **ついでの改善を混ぜない。** 気づいたことは「残っていること」に書いて、別の作業にする。
 - メッセージ（標準エラー出力）は日本語。コミットのメッセージは英語で、`feat(confluence): …` のような形。
 
@@ -37,7 +37,7 @@ make tidy && make check
 - テストが落ちたら、まず実装とテストのどちらが要件（10_requirement.md の 3.2・3.5・4.1・4.2）と違うかを見る。どちらとも決められないときは 🚦。
 - `go.mod` の `go` の行は、今の最新の安定版にする。`.devcontainer/post-create.sh` と `.github/workflows/ci.yml` の道具の版も、最新に上げる（2 か所の golangci-lint の版をそろえる）。
 
-**0-4（人）本物のフォルダを確かめる**：10_requirement.md の 4.3 と 8 章の推論を、本物で確かめる。いちばん安い方法は、フォルダを 1 つ作って次を見ること。
+**0-4 本物のフォルダを確かめる**（済み。2026-12-03。作者の許しを得て、テスト用のフォルダの下で Claude が流した）：10_requirement.md の 4.3 と 8 章の推論を、本物で確かめる。いちばん安い方法は、フォルダを 1 つ作って次を見ること。
 
 ```bash
 # dev container の中。トークンは画面にもプロセスの一覧にも出さない（curl の設定を標準入力から渡す）
@@ -82,7 +82,7 @@ unset TOKEN
 - `ParseTitle`・`FormatTitle`・`HTMLDecode`・`HTMLEscape` は初版にある。
 - `Push`：図がそろっているかを書き込む前に確かめる → 本文（先頭の `<title>` と BOM を除く）を版 + 1 で送る（作るときは POST）→ 図（印で比べる）→ prune（印のあるものだけ）。
 - `Pull`：本文の先頭に `FormatTitle` を足して `page.xhtml`、`page.json`、すべての添付。
-- `PushFolder`・`PullFolder`：タイトルだけ。名前を変える API がなければ警告（Gate 0 で決めたとおり）。
+- `PushFolder`・`PullFolder`：タイトルだけ。タイトルが違えば v1 の PUT で変える（Gate 0）。
 - テスト：10_requirement.md の 9 章のうち、図・prune・印・名前に日本語・空白・`;` `,` を含む図、図が足りないときに何も送らないこと。
 
 ## Phase 5：`internal/confluence/archive`
@@ -125,5 +125,6 @@ unset TOKEN
 | ページの指定 | 決めた | URL だけ。ID だけの指定と、`import` で名前の数字を ID として読むことはなくす。`import` には `-u` か `-p` が要る |
 | 認証の置き場所 | 決めた | `.netrc`（Go 本体の読み方を `internal/netrc` に写す）。`RAYRC_JIRA_*` はなくす |
 | モジュールの名前 | 決めた | `github.com/cr1315/atlassian-tools` |
-| フォルダの名前の変更・タイトルの重複 | 決めていない | Gate 0 |
-| メッセージの言語・変わっていない本文・429 の上限 | 決めていない | 10_requirement.md の 8 章 |
+| フォルダの名前の変更・タイトルの重複 | 決めた | 10_requirement.md の 8 章（Gate 0、2026-12-03） |
+| メッセージの言語・変わっていない本文・429 の上限 | 決めた | 10_requirement.md の 8 章（Gate 0、2026-12-03） |
+| `direct-children` の並びと画面の並び | 確かめ中 | API は `childPosition` の昇順。画面と同じかは人が見る |
