@@ -1,9 +1,10 @@
 name: ci
 
+# PR で流す。main に入ったときは release.yml がこれを呼び、通ったときだけリリースに進む。
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -33,3 +34,15 @@ jobs:
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0    # .devcontainer/post-create.sh と同じ版にする
+
+  # PR を main に入れたら、どの版をリリースするか（しないか）を、PR の画面に出す
+  release-plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0    # タグも取る
+      - run: bash .github/scripts/release-plan.sh VERSION
+        env:
+          GH_TOKEN: ${{ github.token }}

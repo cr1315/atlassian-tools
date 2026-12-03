@@ -99,24 +99,31 @@ type Ref struct { Site Site; ID string }
 func ResolveRef(s string) (Ref, error)
 
 // 認証。.netrc の行から探し、なければ端末で入力を求める
-type Credentials struct { Email, Token string }
+type Credentials struct { Email, Token string }                               // String・GoString でトークンを伏せる
+type Prompter interface { IsTerminal() bool; Prompt(label string) (string, error); PromptSecret(label string) (string, error) }
 func LookupNetrc(lines []netrc.Line, host, login string) (netrc.Line, bool)   // login が空なら machine だけで当てる
 func ResolveCredentials(host, emailFlag string, lines []netrc.Line, prompt Prompter) (Credentials, error)
 
-// HTTP。Basic 認証、User-Agent、タイムアウト、4xx/5xx を error に、429 は Retry-After を見て待つ
-type Client struct { Site Site; HTTP *http.Client; cred Credentials }
-func (c *Client) Do(ctx context.Context, req *http.Request) (*http.Response, error)
-func (c *Client) GetJSON(ctx context.Context, path string, v any) error
+// HTTP。Basic 認証、User-Agent、タイムアウト（ヘッダーまで 60 秒）、4xx/5xx を error に、429 は Retry-After を見て待つ
+type Client struct { Site Site; HTTP *http.Client; UserAgent string; cred Credentials }   // String・GoString でトークンを伏せる
+func NewClient(site Site, cred Credentials, userAgent string) *Client
+func (c *Client) NewRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) // path は /wiki/...
+func (c *Client) Do(req *http.Request) (*http.Response, error)        // Site 以外のホストには送らない
+func (c *Client) DoJSON(ctx context.Context, method, path string, in, out any) error
+func (c *Client) GetJSON(ctx context.Context, path string, out any) error
 
-// ページ送り（start と size、_links.next）
-func Paginate[T any](ctx context.Context, c *Client, path string) ([]T, error)
+// ページ送り（_links.next をたどる）。v1 は _links.base に、v2 はホストにつなぐ（3.2）
+func PaginateV1[T any](ctx context.Context, c *Client, path string) ([]T, error)
+func PaginateV2[T any](ctx context.Context, c *Client, path string) ([]T, error)
 
-// エラー：HTTP の状態と、応答の本文の先頭（秘密は含まない）を持つ
+// エラー：HTTP の状態と、応答の本文の先頭（1KB。秘密は含まない）を持つ
 type HTTPError struct { Method, URL string; Status int; Body string }
+func IsStatus(err error, status int) bool
 ```
 
 - `.netrc` は ① cli が `netrc.Read()` で読み、行を `ResolveCredentials` に渡します。`ResolveCredentials` はファイルを触らないので、テストでは行を並べるだけで済みます。端末は `Prompter` の interface で受け取り、テストで差し替えます。
-- `Credentials` は `String()` / `GoString()` でトークンを伏せ、`%v` で出しても漏れないようにします。
+- `Credentials` は `String()` / `GoString()` でトークンを伏せ、`%v` で出しても漏れないようにします。`Client` にも同じものを付けます。fmt は、公開していないフィールド（`cred`）の `String()` を呼ばないためです（付けないと `%v` でトークンが出ることを確かめた）。
+- 429 で送り直せるのは、本文を作り直せる要求（`req.GetBody` がある）だけです。添付を上げる multipart は、`bytes.Buffer` などに組み立ててから送ります。
 
 ### 3.2 ④ `internal/confluence/api`
 
@@ -124,26 +131,32 @@ type HTTPError struct { Method, URL string; Status int; Body string }
 
 | メソッド | API |
 |---|---|
-| `GetPage(id, expand...)` | `GET /wiki/rest/api/content/{id}?expand=body.storage,version,space` |
-| `DirectChildren(kind, id)` | v2：`GET /wiki/api/v2/pages/{id}/direct-children` か `GET /wiki/api/v2/folders/{id}/direct-children`（ページ・フォルダ・ホワイトボードなど。カーソルでページ送り） |
-| `GetFolder(id)` | v2：`GET /wiki/api/v2/folders/{id}` |
+| `Get(id)` | `GET /wiki/rest/api/content/{id}?expand=body.storage,version,space`。ページもフォルダも読める。種類（`type`）、スペースのキーと数値の ID（`space.id`）、版、本文（ページだけ）を返す |
+| `Children(kind, id)` | v2：`GET /wiki/api/v2/pages/{id}/direct-children` か `GET /wiki/api/v2/folders/{id}/direct-children`（ページ・フォルダ・ホワイトボードなど。カーソルでページ送り） |
 | `CreateFolder(spaceID, parentID, title)` | v2：`POST /wiki/api/v2/folders` |
 | `RenameFolder(id, title, version)` | `PUT /wiki/rest/api/content/{id}`（`type: "folder"`・`title`・`version.number`。本文は送らない） |
 | `Attachments(id)` | `GET /wiki/rest/api/content/{id}/child/attachment?limit=100&expand=metadata&start=` |
-| `Download(link, w)` | `GET /wiki{_links.download}` |
-| `UploadAttachment(id, name, r, comment)` | `PUT /wiki/rest/api/content/{id}/child/attachment`（multipart：`file`・`comment`・`minorEdit=true`、ヘッダー `X-Atlassian-Token: no-check`） |
-| `DeleteContent(id)` | `DELETE /wiki/rest/api/content/{id}`（添付の削除） |
-| `CreatePage(space, parent, title, body)` | `POST /wiki/rest/api/content`（`ancestors: [{id: parent}]`。親がフォルダでもよい） |
+| `Download(attachment, w)` | `GET /wiki{_links.download}`（302 でメディアのホストへ） |
+| `UploadAttachment(id, name, data, comment)` | `PUT /wiki/rest/api/content/{id}/child/attachment`（multipart：`file`（Content-Type は拡張子から）・`comment`・`minorEdit=true`、ヘッダー `X-Atlassian-Token: no-check`） |
+| `DeleteAttachment(id)` | `DELETE /wiki/rest/api/content/{添付 ID}`（atc が消すのは添付だけ） |
+| `CreatePage(space, parent, title, body, message)` | `POST /wiki/rest/api/content`（`ancestors: [{id: parent}]`。親がフォルダでもよい） |
 | `UpdatePage(id, title, version, message, body)` | `PUT /wiki/rest/api/content/{id}` |
 
-- JSON の型（`Page`・`Attachment`・`PageRef`）はこのパッケージに置き、上の層には API の JSON の形を見せません。
-- v2 に替えるときは、このパッケージの中だけを直します（10_requirement.md の 8 章）。
+- JSON の型は外に出さず、`Content`（ページかフォルダ）・`Child`・`Attachment` だけを見せます。タイトルの重複の 400 は、「同じスペースに、同じタイトルの…があります」と分かるメッセージにして返します（7 章）。
+
+- v2 に替えるときは、このパッケージの中だけを直します（[10_requirement.md の 8 章](10_requirement.md#8-扱わないこと決めていないこと)）。
 - **子の一覧は v2 を使います。** v1 の `content/{id}/child/page` にはフォルダが出てこないためです（シェル版の `export -r` は、ページの下のフォルダを落としていたはず）。v2 の `direct-children` は、子の種類（`type`）・ID・タイトルだけを返すので、ページの中身は v1 の `GetPage` で読みます。
 - **フォルダの下にページを作るときは v1 の `POST content` を使います。** v2 の `POST /pages` に `parentId` でフォルダを渡すと失敗した、という報告がある（2024 年）ためです。シェル版で、v1 の `ancestors` にフォルダの ID を渡して作れることは確かめています。
 - v2 のページ送りはカーソルです（応答の `_links.next`、または `Link` ヘッダー）。v1 の `start`・`size` とは別の関数にします。
 - **`_links.next` のつなぎ先が v1 と v2 で違います**（本物で確かめた。2026-12-03）。v1 は `/rest/api/...` で、`_links.base`（`https://<ホスト>/wiki`）につなぎます。v2 は `/wiki/api/v2/...` で、ホスト（`https://<ホスト>`）につなぎます。v2 の next を base につなぐと `/wiki/wiki/...` になり、404 になります。
-- `direct-children` の並びは `childPosition` の昇順です（カーソルの中身も `contentOrder: child-position`）。書き出しの `children` の順は、この並びをそのまま使います。
-- v2 のフォルダは、作るときにスペースの数値の ID（`spaceId`）が要ります。親のページかフォルダを v2 で読んで取ります。
+- `direct-children` の並びは `childPosition` の昇順です（カーソルの中身も `contentOrder: child-position`）。これは画面の左のツリーの並びと同じです（2026-12-03 に確かめた。フォルダを開いたときの右側の一覧は、フォルダが先に並ぶので別の並び）。画面で並べ替えたり動かしたりすると `childPosition` が変わり、版は上がりません。書き出しの `children` の順は、この並びをそのまま使います。
+- v2 のフォルダは、作るときにスペースの数値の ID（`spaceId`）が要ります。親のページかフォルダを v2 で読んで取ります（v1 の `expand=space` の `space.id` でも取れる）。
+- 本物の添付（2026-12-03 に確かめた）：
+  - 上げる（`PUT child/attachment`）と、同じ名前があれば同じ ID のまま版が上がり、コメントも替わる。ページの版は上がらない。
+  - 一覧の `expand=metadata` で `metadata.comment`・`metadata.mediaType` が取れる（`extensions` にも同じものがある）。
+  - `_links.download` は `/rest/api/content/{ページ}/child/attachment/{添付}/download` の形で、base（`/wiki`）につなぐ。取りに行くと 302 で `api.media.atlassian.com` の一時的なトークン付きの URL に飛ぶ。Go の `http.Client` は、別のドメインへ飛ぶときに `Authorization` を落とす。
+  - 消す（`DELETE content/{添付 ID}`）と 204 で、一覧から消える。同じ名前で上げ直すと、新しい ID の添付になる。
+  - 名前に日本語・空白・`;` `,` を含んでも、multipart の `filename` のまま上がる。
 - multipart のファイル名は `mime/multipart` がそのまま UTF-8 で書くので、シェル版の「ASCII の名前の写しを上げて filename= を渡す」工夫は要りません。
 
 ### 3.3 ③ `internal/confluence/page`
@@ -158,21 +171,21 @@ func HTMLEscape(s string) string   // jq の @html と同じ 5 文字
 type Mode int
 const ( Update Mode = iota; Create )
 type Target struct { Mode Mode; ID string }   // Update なら ページ ID、Create なら 親 ID
-type PushOptions struct { Title, Message string; Prune bool }
+type PushOptions struct { Title, Message string; Prune bool; Log io.Writer }   // Log は図ごとの進み具合
 func Push(ctx context.Context, c *api.Client, dir string, t Target, o PushOptions) (pageID string, err error)
+func Mark(data []byte) string   // 印：sha256:<16 進の小文字>
 
-// ページ → 空のフォルダ
-func Pull(ctx context.Context, c *api.Client, p *api.Page, dir string) (attachments int, err error)
+// ページ → 空のフォルダ。children は meta.json の children（-r のとき。bulk が子を数えてから渡す）
+func Pull(ctx context.Context, c *api.Client, p *api.Content, dir string, children []MetaChild) (attachments int, err error)
 
-// page.json
-type Meta struct { ID, Title string; Version int; Space, Site, ExportedAt string;
-                   Attachments []MetaAttachment; Children []MetaChild `json:",omitempty"` }   // MetaChild は {ID, Title, Type}
-func ReadMeta(dir string) (*Meta, error)   // なければ nil, nil
+// meta.json（ページもフォルダも同じ名前・同じ型。Type は page か folder。Version と Attachments はページだけ）
+type Meta struct { Type, ID, Title string; Version int; Space, Site, ExportedAt string;
+                   Attachments []MetaAttachment; Children []MetaChild }   // MetaChild は {ID, Title, Type}
+func ReadMeta(dir string) (*Meta, error)   // なければ nil, nil。Type と拡張子の突き合わせは bulk がする
 
 // フォルダ（Confluence のフォルダ）。本文・図はない
-type FolderMeta struct { Type, ID, Title, Space, Site, ExportedAt string; Children []MetaChild `json:",omitempty"` }
-func PushFolder(ctx context.Context, c *api.Client, dir string, t Target, title string) (folderID string, err error)
-func PullFolder(ctx context.Context, c *api.Client, f *api.Folder, dir string) error
+func PushFolder(ctx context.Context, c *api.Client, t Target, title string) (folderID string, err error)   // タイトルが同じなら何も送らない
+func PullFolder(c *api.Client, f *api.Content, dir string, children []MetaChild) error
 ```
 
 - `Push` は判定をしません。渡された `Target` をそのまま実行します。図がそろっているかの確かめは、ページに書き込む前にします。
@@ -181,33 +194,37 @@ func PullFolder(ctx context.Context, c *api.Client, f *api.Folder, dir string) e
 ### 3.4 ② `internal/confluence/bulk` と `internal/confluence/archive`
 
 ```go
-// archive：アーカイブの形（10_requirement.md の 4 章）
+// archive：アーカイブの形（changelog/20261201_initial_commit/10_requirement.md の 4 章）
 type Kind int                                   // KindPage / KindFolder
 type Name struct { Kind Kind; Prefix, Rest string }
 func ParseName(filename string) (Name, error)   // .page.zip / .folder.zip を読む（初版にある）
 func FileName(k Kind, id, title string) string  // 書き出すときの名前（初版にある）
-type Unpacked struct { Kind Kind; Dir string; Children []string }   // 展開した 1 件。Children は children/ の中のアーカイブ
+type Unpacked struct { Kind Kind; Dir string; Children []string; Warnings []string }   // 展開した 1 件。Children は中の子のアーカイブ（名前の順）
 func Unpack(zipPath, tmp string) (*Unpacked, error)   // 1 段だけ展開する（子のアーカイブは展開しない）
 func Pack(dir string, children []string, out string) error          // ページ（フォルダ）のフォルダと、子のアーカイブから作る
 
-// bulk：何が正か（10_requirement.md の 3.3）
+// bulk：何が正か（changelog/20261201_initial_commit/10_requirement.md の 3.3）
 type Kind int                                   // IntoPage（-u） / UnderParent（-p・子）
+type Into struct { Kind Kind; ID string; ParentKind api.Kind }   // ID は -u のページか親。ParentKind は親の種類（子の一覧を読むため）
 func DecideTitle(override string, u *archive.Unpacked, name archive.Name, k Kind) (string, error)
-func DecideTarget(ctx context.Context, c *api.Client, k Kind, ref string, u *archive.Unpacked, title string) (page.Target, error)
+func DecideTarget(ctx context.Context, c *api.Client, into Into, u *archive.Unpacked, title string) (page.Target, error)
 
-type ImportOptions struct { Title, Message string; Prune bool }
-func Import(ctx context.Context, c *api.Client, zipPath string, k Kind, ref string, o ImportOptions) (id string, err error)
+type ImportOptions struct { Title, Message string; Prune bool; Log io.Writer }
+func Import(ctx context.Context, c *api.Client, zipPath string, into Into, o ImportOptions) (id string, err error)
 
-type ExportOptions struct { Force, Recursive bool }
-func Export(ctx context.Context, c *api.Client, id, outDir string, o ExportOptions) error           // ページかフォルダ
-func ExportChildren(ctx context.Context, c *api.Client, parentID, outDir string, o ExportOptions) error
+type ExportOptions struct { Force, Recursive bool; Log io.Writer }
+func Export(ctx context.Context, c *api.Client, id, outDir string, o ExportOptions) (path string, err error)           // ページかフォルダ
+func ExportChildren(ctx context.Context, c *api.Client, parentID, outDir string, o ExportOptions) (paths []string, err error)
 ```
 
 - **入れ子のアーカイブは、1 段ずつ展開します。** 親を展開して書き込み、ID が決まってから子を 1 つずつ展開して書き込みます。一度に全部を展開しないのは、子の入れ先が親を書き込むまで決まらないためと、作業フォルダを小さく保つためです。
-- **書き出しは、葉から作ります。** 子孫を一時フォルダに書き出してアーカイブにし、それを親の `children/` に入れてから、親のアーカイブを作ります。
+- **書き出しは、葉から作ります。** 子孫を一時フォルダに書き出してアーカイブにし、それを親のページのフォルダの隣に置いて、親のアーカイブの中（`page.xhtml` と同じ所）に入れます。
+- 子は、ページのフォルダの直下にある、名前が `.page.zip`・`.folder.zip` で終わるファイルです（決まった名前のフォルダは置かない）。そのため、そういう名前の添付は書き出しで止めます（`Pack` が止める）。黙って子と取り違えないためです。
 - 展開：`os.MkdirTemp` の下に、`defer os.RemoveAll`。名前が `..` で外に出るもの、絶対パスのものは止めます。Go の `archive/zip` は、UTF-8 の印のない名前もバイトのまま読むので、Info-ZIP の zip の UTF-8 の名前はそのまま正しく読めます。
 - 作成：`zip.Writer` で、相対パス（`/` 区切り）で入れます。名前が ASCII でなければ、Go が UTF-8 の印を付けます。中のアーカイブは圧縮しない（`zip.Store`）。
-- DecideTarget は、種類（ページかフォルダ）も合わせて当てます。同じタイトルのページとフォルダが親の直下にあっても、取り違えません。
+- DecideTarget は、種類（ページかフォルダ）も合わせて当てます。同じタイトルのページとフォルダが親の直下にあっても、取り違えません。親の直下に、同じ種類・同じタイトルのものが 2 つあれば（フォルダの名前の変更では起こりうる）、どちらにも入れずに止めます。
+- 子を取り込む順番は、親の `meta.json` の `children` の順です。`children` の項目と子のアーカイブは、書き出したときの名前（`<ID>_<名前>`）の先頭の数字と種類で突き合わせます。これは並べるためだけで、入れ先は DecideTarget が決めます。合わないものは、その後ろに名前の順で並べます。
+- 書き出しは、一時フォルダで葉から作り、出力フォルダの隣の一時ファイルに書いてから名前を変えます。途中で止まっても、半端なアーカイブを残しません。`-p` では、書き始める前に、すべての子の名前がまだないかを確かめます。
 
 ### 3.5 ① `internal/confluence/cli`
 
@@ -236,9 +253,9 @@ flowchart LR
   - 受けた要求を記録し、「添付を上げたか」「作ったか」をテストから見られるようにする。
   - v2 のフォルダ（作成・取得）と `direct-children`（ページ・フォルダ・ホワイトボードが混ざる。カーソルのページ送りも 2 件ずつ）を持つ。
   - フォルダに本文の項目を持たせない（本文を送ってきたらテストを落とす）。
-- **結合のテスト**は、10_requirement.md の 9 章の場合を 1 つずつ書きます。シェル版の PowerShell のテスト（モックに対する 50 ほどの確かめ）を、そのまま移せる粒度です。
+- **結合のテスト**は、[10_requirement.md の 9 章](10_requirement.md#9-受け入れの基準)の場合を 1 つずつ書きます。シェル版の PowerShell のテスト（モックに対する 50 ほどの確かめ）を、そのまま移せる粒度です。
 - **CI** は ubuntu・windows・macos で `go test ./...` を流します。Windows でのパスと名前（日本語、空白、`;` `,`）は、ここで確かめます。
-- 本物の Confluence に対する確かめ（10_requirement.md の 9 章の 2 と 3）は、手で流します。CI には入れません（秘密と、公開のリポジトリの都合）。
+- 本物の Confluence に対する確かめ（[10_requirement.md の 9 章](10_requirement.md#9-受け入れの基準)の 2 と 3）は、手で流します。CI には入れません（秘密と、公開のリポジトリの都合）。
 
 ## 5. 開発の環境
 
@@ -329,11 +346,20 @@ checksum:
 
 ```mermaid
 flowchart LR
-    D[dev container で直す] --> P[push] --> CI["ci.yml<br/>go test（3 つの OS）"]
-    D --> TAG[タグ v1.2.3 を push] --> R["release.yml<br/>goreleaser"]
-    R --> GH[(GitHub のリリース<br/>atc_1.2.3_linux_amd64.tar.gz<br/>atc_1.2.3_windows_amd64.zip<br/>…・checksums.txt)]
+    B["branch で直す<br/>（版を上げるなら VERSION も）"] --> PR["PR<br/>ci.yml：テスト（3 つの OS）・lint<br/>＋ merge したらどの版を出すか"]
+    PR -- merge --> M[main] --> R["release.yml<br/>① ci.yml を呼ぶ"]
+    R --> PL{"② VERSION が<br/>どのタグより新しい?"}
+    PL -- いいえ --> E[終わり]
+    PL -- はい --> T["③ タグ v1.2.3 を打って push"] --> G["④ goreleaser"]
+    G --> GH[(GitHub のリリース<br/>atc_1.2.3_linux_amd64.tar.gz<br/>atc_1.2.3_windows_amd64.zip<br/>…・checksums.txt)]
     GH --> RC["rayrc の install<br/>libs/bin/ に入れる"]
 ```
+
+- 版の正本は、リポジトリの直下の `VERSION`（`1.2.3` の形。Go には pyproject.toml や package.json に当たるものがないため）。上げるのは、branch で `VERSION` を直して main に merge するときだけです。タグを人が打つことはありません。
+- 判定は [.github/scripts/release-plan.sh](../../.github/scripts/release-plan.sh) です。`VERSION` が `v<数字>.<数字>.<数字>` のどのタグより新しければ、タグを打ってリリースします。上げていなければ何もしません。古ければ警告します。
+- タグの push とリリースは、同じ workflow の中で続けて行います。`GITHUB_TOKEN` で push したタグは、ほかの workflow を起こさないためです。
+- **再実行で治ります。** タグを打ったあとでリリースが失敗しても、もう一度流せば（Re-run か workflow_dispatch）、「タグはあるのにリリースがない」を見て、リリースだけを作り直します。
+- バイナリに埋め込む版（`main.version`）は、goreleaser がタグから取ります。手元の `make build` は `git describe` です。
 
 - 版は、すべてのバイナリで 1 つにします（タグ `v1.2.3` で、`atc` も `atj` も 1.2.3）。バイナリごとに版を分けるのは、GoReleaser の無料版では手間がかかるうえ、利点が小さいためです。
 - アーカイブはバイナリごとに分けます（`atc_…`、`atj_…`）。rayrc は使うものだけを取ってきます。
@@ -354,7 +380,7 @@ flowchart TB
 - 入口の関数は、引数をそのまま渡すだけにします。PowerShell の `-Url` のような長い名前は、`atc` の名前（`--url`）に合わせて変わります。スキル create-confluence-page の使い方の説明も、そのときに直します。
 - 移す順番
 
-  1. `atc` を作り、10_requirement.md の 9 章の 1 を通す
+  1. `atc` を作り、[10_requirement.md の 9 章](10_requirement.md#9-受け入れの基準)の 1 を通す
   2. 本物の Confluence で 9 章の 2 と 3 を確かめる
   3. rayrc の install と入口を `atc` に替える
   4. シェル版の 4 層（`api` / `page` / `bulk` の `.zsh` と `.ps1`）を消す。`refactoring.md` は歴史として残す
@@ -370,6 +396,6 @@ flowchart TB
 - **一覧は必ずページ送りをたどる**。添付が 100 件を超えるページもある。
 - **フォルダ**（2026-12-01 に、公式の v2 の資料と報告で確かめた）
   - 子の一覧は v2 の `pages/{id}/direct-children`・`folders/{id}/direct-children`。ページ・フォルダ・ホワイトボード・データベース・Smart Link が返る。v1 の子の一覧には、フォルダが出てこない。
-  - v2 のフォルダの API は、作成・取得・削除が中心で、**更新（名前の変更）がない**という報告がある（CONFCLOUD-84275）。2026-12-03 の v2 の資料にも `PUT /folders/{id}` はない。名前の変更は、v1 の `PUT content/{id}`（`type: "folder"`）でできることを本物で確かめた（10_requirement.md の 8 章）。
+  - v2 のフォルダの API は、作成・取得・削除が中心で、**更新（名前の変更）がない**という報告がある（CONFCLOUD-84275）。2026-12-03 の v2 の資料にも `PUT /folders/{id}` はない。名前の変更は、v1 の `PUT content/{id}`（`type: "folder"`）でできることを本物で確かめた（[10_requirement.md の 8 章](10_requirement.md#8-扱わないこと決めていないこと)）。
   - v2 の `POST /pages` で親にフォルダを渡すと失敗した、という報告がある（2024 年）。ページの作成は v1 を使う。
-- **シェル版のテストの台本**（PowerShell のモックと、本物の curl.exe をローカルの TCP リスナーに向ける確かめ）は、rayrc のリポジトリには入れていない。どの場合を確かめたかは、10_requirement.md の 9 章に移した。
+- **シェル版のテストの台本**（PowerShell のモックと、本物の curl.exe をローカルの TCP リスナーに向ける確かめ）は、rayrc のリポジトリには入れていない。どの場合を確かめたかは、[10_requirement.md の 9 章](10_requirement.md#9-受け入れの基準)に移した。

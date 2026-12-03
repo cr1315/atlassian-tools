@@ -1,19 +1,61 @@
 name: release
 
+# main に入ったら：CI → VERSION がどのタグより新しければ、タグ v<VERSION> を打って push し、goreleaser でリリースする。
+# 版を上げるには、branch で VERSION を直して main に merge する。上げていなければ、CI だけ流れて終わる。
+#
+# タグの push とリリースは、同じ workflow の中で続けて行う（GITHUB_TOKEN で push したタグは、ほかの workflow を起こさない）。
+# タグを打ったあとでリリースが失敗しても、もう一度流せば（Re-run か workflow_dispatch）、リリースだけを作り直す。
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  goreleaser:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  plan:
+    needs: ci
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      release: ${{ steps.plan.outputs.release }}
+      create_tag: ${{ steps.plan.outputs.create_tag }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: 0    # タグも取る
+      - id: plan
+        run: bash .github/scripts/release-plan.sh VERSION
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  release:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0    # goreleaser が前のタグからの変更の一覧を作る
+      - name: タグを打って push する
+        if: needs.plan.outputs.create_tag == 'true'
+        run: |
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
+      - name: タグの版を取り出す
+        run: git checkout --detach "refs/tags/$TAG"
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
