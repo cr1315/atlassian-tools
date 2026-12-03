@@ -276,7 +276,7 @@ machine example.atlassian.net
 - アーカイブの種類は名前の拡張子で決める（`.page.zip` か `.folder.zip`。大文字・小文字は区別しない）。ただの `.zip` は受け付けない（シェル版のアーカイブは、名前を `.page.zip` に変え、横のフォルダの中身を `children/` に入れれば取り込める）。
 - `children/` の中で、アーカイブ以外のファイルは無視する（警告する）。図は `children/` に入れない（`children/` の中のものは添付として上げない）。
 - zip の中の名前は UTF-8 にする。UTF-8 の印のない zip（Info-ZIP の `zip` が作るもの）も、名前を UTF-8 として読む。
-- `.page.zip` の中で `page.xhtml` はちょうど 1 つ。直下か、直下のフォルダ 1 つの中に置く（`children/` の中は数えない）。そのフォルダがページのフォルダで、`children/` はその隣に置く。
+- `.page.zip` の中で `page.xhtml` はちょうど 1 つ。直下か、直下のフォルダ 1 つの中に置く（`children/` の中は数えない）。そのフォルダがページのフォルダで、`children/` はその隣に置く（`page.xhtml` と同じフォルダの中の `children/` も読む。`zip -r a.page.zip X` で作ると、そうなるため）。
 - `.folder.zip` の中に `page.xhtml` があれば止まる（種類の取り違え）。
 - 展開するとき、zip の外に出る名前（`../`、絶対パス）は受け付けない。
 

@@ -200,7 +200,7 @@ type Kind int                                   // KindPage / KindFolder
 type Name struct { Kind Kind; Prefix, Rest string }
 func ParseName(filename string) (Name, error)   // .page.zip / .folder.zip を読む（初版にある）
 func FileName(k Kind, id, title string) string  // 書き出すときの名前（初版にある）
-type Unpacked struct { Kind Kind; Dir string; Children []string }   // 展開した 1 件。Children は children/ の中のアーカイブ
+type Unpacked struct { Kind Kind; Dir string; Children []string; Warnings []string }   // 展開した 1 件。Children は children/ の中のアーカイブ（名前の順）
 func Unpack(zipPath, tmp string) (*Unpacked, error)   // 1 段だけ展開する（子のアーカイブは展開しない）
 func Pack(dir string, children []string, out string) error          // ページ（フォルダ）のフォルダと、子のアーカイブから作る
 
