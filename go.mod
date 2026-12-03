@@ -1,3 +1,3 @@
 module github.com/cr1315/atlassian-tools
 
-go 1.26
+go 1.27

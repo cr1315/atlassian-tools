@@ -14,7 +14,7 @@ builds:
     binary: atc
     env: [CGO_ENABLED=0]
     flags: [-trimpath]
-    ldflags: [-s -w -X main.version={{ .Version }}]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]   # [ ] の中の {{ は引用符で囲まないと YAML が壊れる
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
   # atj を作ったら、同じ形で足す

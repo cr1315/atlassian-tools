@@ -9,6 +9,14 @@ linters:
     - nilerr
     - unconvert
     - usestdlibvars
+  settings:
+    errcheck:
+      # メッセージを標準出力・標準エラー出力に書くところ。書けなくても打つ手がない。
+      # ファイルに書くときは fmt.Fprint* を使わず、os.WriteFile や io.Copy の戻り値を見る。
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
 
 formatters:
   enable:

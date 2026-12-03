@@ -2,9 +2,9 @@
 # dev container を作ったときに 1 回だけ動く。道具の版はここで固定する（上げるときはここだけを直す）。
 set -euo pipefail
 
-GOLANGCI_LINT_VERSION=v2.1.6     # https://github.com/golangci/golangci-lint/releases
-GORELEASER_VERSION=v2.9.0        # https://github.com/goreleaser/goreleaser/releases
-GOFUMPT_VERSION=v0.8.0           # https://github.com/mvdan/gofumpt/releases
+GOLANGCI_LINT_VERSION=v2.15.0    # https://github.com/golangci/golangci-lint/releases
+GORELEASER_VERSION=v2.20.3       # https://github.com/goreleaser/goreleaser/releases
+GOFUMPT_VERSION=v0.12.0          # https://github.com/mvdan/gofumpt/releases
 
 # GOPATH（/go）を丸ごと vscode の持ち物にする（何度流しても同じ）
 #   - /go/pkg/mod（名前付きのボリューム）と /go/pkg（sumdb の置き場所）は root の持ち物で作られる

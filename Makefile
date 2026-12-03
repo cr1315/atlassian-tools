@@ -21,8 +21,8 @@ vet: ## go vet
 lint: ## golangci-lint
 	golangci-lint run ./...
 
-test: ## テスト
-	go test -race -count=1 ./...
+test: ## テスト（-race は cgo が要るので、ここだけ CGO_ENABLED=1。配る物は 0 のまま）
+	CGO_ENABLED=1 go test -race -count=1 ./...
 
 cover: ## テストのカバレッジ（coverage.out）
 	go test -count=1 -coverprofile=coverage.out ./... && go tool cover -func=coverage.out | tail -n 1
