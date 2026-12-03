@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -152,6 +153,9 @@ func TestExportTree(t *testing.T) {
 	var m2 page.Meta
 	if err := json.Unmarshal(readInZip(t, z, "page.json"), &m2); err != nil || m2.Children != nil {
 		t.Errorf("-r なしの children = %+v", m2.Children)
+	}
+	if info, err := os.Stat(z); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o644 {
+		t.Errorf("出力の権限 = %v, %v, want 0644", info.Mode().Perm(), err)
 	}
 	entries, _ := os.ReadDir(out)
 	if len(entries) != 1 {

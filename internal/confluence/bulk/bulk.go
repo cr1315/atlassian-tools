@@ -236,6 +236,10 @@ func exportTo(ctx context.Context, c *api.Client, content *api.Content, out stri
 		_ = os.Remove(part)
 		return err
 	}
+	if err := os.Chmod(part, 0o644); err != nil { // CreateTemp は 0600 で作る
+		_ = os.Remove(part)
+		return err
+	}
 	if err := os.Rename(part, out); err != nil {
 		_ = os.Remove(part)
 		return err
