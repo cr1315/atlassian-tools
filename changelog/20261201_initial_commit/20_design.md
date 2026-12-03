@@ -131,17 +131,18 @@ func IsStatus(err error, status int) bool
 
 | メソッド | API |
 |---|---|
-| `GetPage(id, expand...)` | `GET /wiki/rest/api/content/{id}?expand=body.storage,version,space` |
-| `DirectChildren(kind, id)` | v2：`GET /wiki/api/v2/pages/{id}/direct-children` か `GET /wiki/api/v2/folders/{id}/direct-children`（ページ・フォルダ・ホワイトボードなど。カーソルでページ送り） |
-| `GetFolder(id)` | v2：`GET /wiki/api/v2/folders/{id}` |
+| `Get(id)` | `GET /wiki/rest/api/content/{id}?expand=body.storage,version,space`。ページもフォルダも読める。種類（`type`）、スペースのキーと数値の ID（`space.id`）、版、本文（ページだけ）を返す |
+| `Children(kind, id)` | v2：`GET /wiki/api/v2/pages/{id}/direct-children` か `GET /wiki/api/v2/folders/{id}/direct-children`（ページ・フォルダ・ホワイトボードなど。カーソルでページ送り） |
 | `CreateFolder(spaceID, parentID, title)` | v2：`POST /wiki/api/v2/folders` |
 | `RenameFolder(id, title, version)` | `PUT /wiki/rest/api/content/{id}`（`type: "folder"`・`title`・`version.number`。本文は送らない） |
 | `Attachments(id)` | `GET /wiki/rest/api/content/{id}/child/attachment?limit=100&expand=metadata&start=` |
-| `Download(link, w)` | `GET /wiki{_links.download}` |
-| `UploadAttachment(id, name, r, comment)` | `PUT /wiki/rest/api/content/{id}/child/attachment`（multipart：`file`・`comment`・`minorEdit=true`、ヘッダー `X-Atlassian-Token: no-check`） |
-| `DeleteContent(id)` | `DELETE /wiki/rest/api/content/{id}`（添付の削除） |
-| `CreatePage(space, parent, title, body)` | `POST /wiki/rest/api/content`（`ancestors: [{id: parent}]`。親がフォルダでもよい） |
+| `Download(attachment, w)` | `GET /wiki{_links.download}`（302 でメディアのホストへ） |
+| `UploadAttachment(id, name, data, comment)` | `PUT /wiki/rest/api/content/{id}/child/attachment`（multipart：`file`（Content-Type は拡張子から）・`comment`・`minorEdit=true`、ヘッダー `X-Atlassian-Token: no-check`） |
+| `DeleteAttachment(id)` | `DELETE /wiki/rest/api/content/{添付 ID}`（atc が消すのは添付だけ） |
+| `CreatePage(space, parent, title, body, message)` | `POST /wiki/rest/api/content`（`ancestors: [{id: parent}]`。親がフォルダでもよい） |
 | `UpdatePage(id, title, version, message, body)` | `PUT /wiki/rest/api/content/{id}` |
+
+- JSON の型は外に出さず、`Content`（ページかフォルダ）・`Child`・`Attachment` だけを見せます。タイトルの重複の 400 は、「同じスペースに、同じタイトルの…があります」と分かるメッセージにして返します（7 章）。
 
 - JSON の型（`Page`・`Attachment`・`PageRef`）はこのパッケージに置き、上の層には API の JSON の形を見せません。
 - v2 に替えるときは、このパッケージの中だけを直します（[10_requirement.md の 8 章](10_requirement.md#8-扱わないこと決めていないこと)）。
