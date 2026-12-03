@@ -31,17 +31,15 @@ const (
 	ExtPage   = ".page.zip"
 	ExtFolder = ".folder.zip"
 
-	PageBody    = "page.xhtml"
-	PageMeta    = "page.json"
-	FolderMeta  = "folder.json"
-	ChildrenDir = "children"
+	PageBody = "page.xhtml"
+	MetaFile = "meta.json" // ページもフォルダも同じ名前
 )
 
 // Name はアーカイブのファイル名を分けたもの。
 type Name struct {
 	Kind Kind
 	// Prefix は先頭の「<数字>_」の数字（なければ空）。
-	// ページ ID としては読まない。書き出したときの ID の名残か、children/ の中での並び順の番号にすぎない。
+	// ページ ID としては読まない。書き出したときの ID の名残か、子の並び順の番号にすぎない。
 	Prefix string
 	// Rest は拡張子と Prefix を除いた部分。タイトルが決まらないときの最後の候補になる。
 	Rest string

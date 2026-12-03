@@ -41,7 +41,7 @@ func CheckArchives(paths []string) error {
 	return nil
 }
 
-// Import はアーカイブ zipPath を into に取り込み、子（children/）も同じ決まりで取り込む。
+// Import はアーカイブ zipPath を into に取り込み、中の子のアーカイブも同じ決まりで取り込む。
 // 入れたページ（フォルダ）の ID を返す。途中で失敗しても巻き戻さない（もう一度流せば、ID かタイトルで当たる）。
 func Import(ctx context.Context, c *api.Client, zipPath string, into Into, o ImportOptions) (string, error) {
 	log := o.Log
@@ -109,7 +109,7 @@ func Import(ctx context.Context, c *api.Client, zipPath string, into Into, o Imp
 	return id, nil
 }
 
-// orderChildren は子のアーカイブを、親の page.json の children の順に並べる。書いていないものは、その後ろに名前の順。
+// orderChildren は子のアーカイブを、親の meta.json の children の順に並べる。書いていないものは、その後ろに名前の順。
 // children の項目とアーカイブは、書き出したときの名前（<ID>_<名前>）の先頭の数字と種類で突き合わせる
 // （並べるためだけに使う。入れ先は DecideTarget が決める）。
 func orderChildren(paths []string, order []page.MetaChild) []string {
@@ -140,7 +140,7 @@ func orderChildren(paths []string, order []page.MetaChild) []string {
 // ExportOptions は Export の指定。
 type ExportOptions struct {
 	Force     bool      // -f：同じ名前のアーカイブがあれば上書きする
-	Recursive bool      // -r：子孫もアーカイブの中の children/ に入れる
+	Recursive bool      // -r：子孫もアーカイブの中に入れる
 	Log       io.Writer // 進み具合と警告。nil なら出さない
 }
 

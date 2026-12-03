@@ -197,14 +197,14 @@ func checkFileName(name string) error {
 		return fmt.Errorf("%q", name)
 	case strings.ContainsAny(name, `/\`):
 		return fmt.Errorf("%q（/ や \\ を含む）", name)
-	case strings.EqualFold(name, BodyFile) || strings.EqualFold(name, MetaFile) || strings.EqualFold(name, FolderMetaFile) || strings.EqualFold(name, ChildrenDir):
+	case strings.EqualFold(name, BodyFile) || strings.EqualFold(name, MetaFile):
 		return fmt.Errorf("%q（atc が使う名前と同じ）", name)
 	}
 	return nil
 }
 
-// Pull はページ p を、空のフォルダ dir に書き出す（page.xhtml・page.json・すべての添付）。
-// children は page.json の children に書く（-r で書き出すとき。なければ nil）。
+// Pull はページ p を、空のフォルダ dir に書き出す（page.xhtml・meta.json・すべての添付）。
+// children は meta.json の children に書く（-r で書き出すとき。なければ nil）。
 func Pull(ctx context.Context, c *api.Client, p *api.Content, dir string, children []MetaChild) (attachments int, err error) {
 	if p.Kind != api.KindPage {
 		return 0, fmt.Errorf("%s はページではありません（%s）", p.ID, p.Kind)
@@ -214,8 +214,8 @@ func Pull(ctx context.Context, c *api.Client, p *api.Content, dir string, childr
 		return 0, err
 	}
 	meta := Meta{
-		ID: p.ID, Title: p.Title, Version: p.Version, Space: p.SpaceKey, Site: string(c.Site()),
-		ExportedAt: exportedAt(), Attachments: []MetaAttachment{}, Children: children,
+		Type: string(api.KindPage), ID: p.ID, Title: p.Title, Version: p.Version, Space: p.SpaceKey, Site: string(c.Site()),
+		ExportedAt: exportedAt(), Children: children,
 	}
 	for _, a := range atts {
 		if err := checkFileName(a.Title); err != nil {
@@ -278,13 +278,13 @@ func PushFolder(ctx context.Context, c *api.Client, t Target, title string) (str
 	}
 }
 
-// PullFolder はフォルダ f を、空のフォルダ dir に書き出す（folder.json だけ）。
+// PullFolder はフォルダ f を、空のフォルダ dir に書き出す（meta.json だけ）。
 func PullFolder(c *api.Client, f *api.Content, dir string, children []MetaChild) error {
 	if f.Kind != api.KindFolder {
 		return fmt.Errorf("%s はフォルダではありません（%s）", f.ID, f.Kind)
 	}
-	return writeJSON(filepath.Join(dir, FolderMetaFile), FolderMeta{
-		Type: "folder", ID: f.ID, Title: f.Title, Space: f.SpaceKey, Site: string(c.Site()),
+	return writeJSON(filepath.Join(dir, MetaFile), Meta{
+		Type: string(api.KindFolder), ID: f.ID, Title: f.Title, Space: f.SpaceKey, Site: string(c.Site()),
 		ExportedAt: exportedAt(), Children: children,
 	})
 }

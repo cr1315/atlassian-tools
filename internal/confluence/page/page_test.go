@@ -93,7 +93,7 @@ func TestPushRefusesBeforeWriting(t *testing.T) {
 	}{
 		{"図が足りない", map[string]string{BodyFile: img("a.png") + img("b.png"), "a.png": "a"}, Target{Update, p}, "", "b.png"},
 		{"図の名前が外に出る", map[string]string{BodyFile: img("../x.png")}, Target{Update, p}, "", "使えません"},
-		{"図の名前が page.json", map[string]string{BodyFile: img("page.json")}, Target{Update, p}, "", "使えません"},
+		{"図の名前が meta.json", map[string]string{BodyFile: img("meta.json")}, Target{Update, p}, "", "使えません"},
 		{"フォルダにページを入れる", map[string]string{BodyFile: "<p/>"}, Target{Update, f}, "", "ページではありません"},
 		{"作るのにタイトルが空", map[string]string{BodyFile: "<p/>"}, Target{Create, root}, "", "タイトルが空"},
 		{"ない ID", map[string]string{BodyFile: "<p/>"}, Target{Update, "999"}, "", "404"},
@@ -221,12 +221,12 @@ func TestPullAndRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantMeta := Meta{
-		ID: p, Title: `A & "B"`, Version: 1, Space: fakeconfluence.SpaceKey, Site: s.Site(), ExportedAt: "2026-12-03T09:08:07",
+		Type: "page", ID: p, Title: `A & "B"`, Version: 1, Space: fakeconfluence.SpaceKey, Site: s.Site(), ExportedAt: "2026-12-03T09:08:07",
 		Attachments: []MetaAttachment{{"図 1.png", "image/png", Mark([]byte("one"))}, {"手.png", "image/png", ""}},
 		Children:    children,
 	}
 	if got, want := mustJSON(t, m), mustJSON(t, wantMeta); got != want {
-		t.Errorf("page.json = %s\nwant %s", got, want)
+		t.Errorf("meta.json = %s\nwant %s", got, want)
 	}
 
 	// 書き出したものを、そのまま取り込む：本文は同じ。印のない添付は 1 回だけ上げ直す
@@ -249,7 +249,7 @@ func TestPullAndRoundTrip(t *testing.T) {
 		t.Errorf("2 回目に上げた数 = %d, want 0", n)
 	}
 	if m, _ := ReadMeta(t.TempDir()); m != nil {
-		t.Error("page.json がないのに nil でない")
+		t.Error("meta.json がないのに nil でない")
 	}
 }
 
@@ -289,16 +289,16 @@ func TestFolder(t *testing.T) {
 	if err := PullFolder(c, content, dir, nil); err != nil {
 		t.Fatal(err)
 	}
-	m, err := ReadFolderMeta(dir)
+	m, err := ReadMeta(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := FolderMeta{Type: "folder", ID: f, Title: "新しい名前", Space: fakeconfluence.SpaceKey, Site: s.Site(), ExportedAt: "2026-12-03T01:02:03"}
+	want := Meta{Type: "folder", ID: f, Title: "新しい名前", Space: fakeconfluence.SpaceKey, Site: s.Site(), ExportedAt: "2026-12-03T01:02:03"}
 	if got, w := mustJSON(t, m), mustJSON(t, want); got != w {
-		t.Errorf("folder.json = %s, want %s", got, w)
+		t.Errorf("meta.json = %s, want %s", got, w)
 	}
-	b, _ := os.ReadFile(filepath.Join(dir, FolderMetaFile))
-	if strings.Contains(string(b), "children") {
+	b, _ := os.ReadFile(filepath.Join(dir, MetaFile))
+	if strings.Contains(string(b), "children") || strings.Contains(string(b), "version") || strings.Contains(string(b), "attachments") {
 		t.Errorf("children がないのに書いた: %s", b)
 	}
 }

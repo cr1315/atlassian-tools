@@ -17,11 +17,11 @@ import (
 // Unpacked は、アーカイブを 1 段だけ展開したもの。
 type Unpacked struct {
 	Kind Kind
-	// Dir はページのフォルダ（.folder.zip なら folder.json のあるフォルダ）。
+	// Dir はページのフォルダ（.folder.zip なら meta.json のあるフォルダ）。子のアーカイブは含まない。
 	Dir string
-	// Children は children/ の中のアーカイブ（展開していない）。名前の順。
+	// Children は、ページのフォルダの直下にあった子のアーカイブ（展開していない）。名前の順。
 	Children []string
-	// Warnings は、止めるほどではないが知らせること（children/ の中のアーカイブ以外のファイルなど）。
+	// Warnings は、止めるほどではないが知らせること（深いところのアーカイブなど）。
 	Warnings []string
 }
 
@@ -39,10 +39,10 @@ func (u *Unpacked) ChildNames() []string {
 //
 //   - 種類は名前の拡張子で決める（.page.zip / .folder.zip）
 //   - zip の外に出る名前（..、絶対パス）、シンボリックリンク、UTF-8 として読めない名前、同じ名前の重複は止める
-//   - .page.zip：page.xhtml はちょうど 1 つ。直下か、直下のフォルダ 1 つの中（children/ の中は数えない）。
-//     そのフォルダがページのフォルダで、children/ はその隣
+//   - .page.zip：page.xhtml はちょうど 1 つ。直下か、直下のフォルダ 1 つの中。そのフォルダがページのフォルダ
 //   - .folder.zip：page.xhtml があれば止める（種類の取り違え）
-//   - children/ の中のアーカイブは、展開せずにファイルとして取り出す。ほかのファイルは警告して無視する
+//   - ページのフォルダの直下で、名前が .page.zip・.folder.zip で終わるファイルは子。展開せずに取り出す。
+//     それより深いところのアーカイブは、警告して無視する
 func Unpack(zipPath, tmp string) (*Unpacked, error) {
 	name, err := ParseName(zipPath)
 	if err != nil {
@@ -71,24 +71,19 @@ func Unpack(zipPath, tmp string) (*Unpacked, error) {
 	if err := os.MkdirAll(u.Dir, 0o755); err != nil {
 		return nil, err
 	}
-	childDir := filepath.Join(tmp, ChildrenDir)
+	childDir := filepath.Join(tmp, "children") // 作業フォルダの中の置き場所（アーカイブの形とは関係ない）
 	for _, e := range files {
-		// 子は、ページのフォルダの中の children/。ページのフォルダが直下のフォルダ X/ なら、X の隣の children/ も読む
-		c, isChild := strings.CutPrefix(e.name, root+ChildrenDir+"/")
-		if !isChild && root != "" {
-			c, isChild = strings.CutPrefix(e.name, ChildrenDir+"/")
-		}
 		rel, inRoot := strings.CutPrefix(e.name, root)
-		if !isChild && !inRoot {
+		if !inRoot {
 			u.Warnings = append(u.Warnings, fmt.Sprintf("%s：ページのフォルダの外にあるので無視します: %s", where, e.name))
 			continue
 		}
-		if isChild {
-			if _, err := ParseName(c); err != nil || strings.Contains(c, "/") {
-				u.Warnings = append(u.Warnings, fmt.Sprintf("%s：%s/ の中のアーカイブ以外のファイルは無視します: %s", where, ChildrenDir, e.name))
+		if isArchive(rel) {
+			if strings.Contains(rel, "/") {
+				u.Warnings = append(u.Warnings, fmt.Sprintf("%s：子のアーカイブは、%s と同じ所に置いてください（無視します）: %s", where, PageBody, e.name))
 				continue
 			}
-			out := filepath.Join(childDir, c)
+			out := filepath.Join(childDir, rel)
 			if err := extract(e.f, out); err != nil {
 				return nil, err
 			}
@@ -150,7 +145,7 @@ func findRoot(k Kind, files []entry, where string) (string, error) {
 		switch {
 		case len(parts) == 1:
 			bodies = append(bodies, "")
-		case len(parts) == 2 && parts[0] != ChildrenDir:
+		case len(parts) == 2:
 			bodies = append(bodies, parts[0]+"/")
 		}
 	}
@@ -164,11 +159,11 @@ func findRoot(k Kind, files []entry, where string) (string, error) {
 			return "", fmt.Errorf("%s：%s が %d つあります。1 つにしてください", where, PageBody, len(bodies))
 		}
 	}
-	// フォルダ：folder.json の場所。なければ、すべてが 1 つのフォルダの中にあるときはそこ、ほかは直下
+	// フォルダ：meta.json の場所。なければ、すべてが 1 つのフォルダの中にあるときはそこ、ほかは直下
 	tops := map[string]bool{}
 	for _, e := range files {
 		parts := strings.Split(e.name, "/")
-		if parts[len(parts)-1] == FolderMeta && len(parts) <= 2 && parts[0] != ChildrenDir {
+		if parts[len(parts)-1] == MetaFile && len(parts) <= 2 {
 			if len(parts) == 1 {
 				return "", nil
 			}
@@ -182,12 +177,18 @@ func findRoot(k Kind, files []entry, where string) (string, error) {
 	}
 	if len(tops) == 1 {
 		for t := range tops {
-			if t != "" && t != ChildrenDir {
+			if t != "" {
 				return t + "/", nil
 			}
 		}
 	}
 	return "", nil
+}
+
+// isArchive は、名前（/ 区切りのパス）が .page.zip・.folder.zip で終わるか。
+func isArchive(name string) bool {
+	_, err := ParseName(name)
+	return err == nil
 }
 
 func extract(f *zip.File, out string) error {
@@ -211,8 +212,9 @@ func extract(f *zip.File, out string) error {
 }
 
 // Pack は、ページ（フォルダ）のフォルダ dir の中身と、子のアーカイブ children から、アーカイブ out を作る。
-// 中の名前は / 区切りの相対パス（ASCII でなければ、Go が UTF-8 の印を付ける）。子のアーカイブは children/ に、
-// 圧縮せずに（zip.Store）入れる。dir の中に children/ があってはいけない。
+// 中の名前は / 区切りの相対パス（ASCII でなければ、Go が UTF-8 の印を付ける）。子のアーカイブは直下に、
+// 圧縮せずに（zip.Store）入れる。dir の中に、名前が .page.zip・.folder.zip で終わるファイルがあれば止める
+// （取り込むときに子と取り違えるため。そういう名前の添付は扱えない）。
 func Pack(dir string, children []string, out string) (err error) {
 	w, err := os.Create(out)
 	if err != nil {
@@ -237,8 +239,8 @@ func Pack(dir string, children []string, out string) (err error) {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		if rel == ChildrenDir || strings.HasPrefix(rel, ChildrenDir+"/") {
-			return fmt.Errorf("ページのフォルダの中に %s/ があります: %s", ChildrenDir, p)
+		if isArchive(rel) {
+			return fmt.Errorf("%s：名前が %s・%s で終わるファイル（添付）は、子のアーカイブと区別できないので入れられません", rel, ExtPage, ExtFolder)
 		}
 		return addFile(zw, p, rel, zip.Deflate)
 	})
@@ -251,11 +253,11 @@ func Pack(dir string, children []string, out string) (err error) {
 		if _, err := ParseName(base); err != nil {
 			return err
 		}
-		if seen[base] {
+		if seen[strings.ToLower(base)] {
 			return fmt.Errorf("子のアーカイブの名前が重なっています: %s", base)
 		}
-		seen[base] = true
-		if err := addFile(zw, c, ChildrenDir+"/"+base, zip.Store); err != nil {
+		seen[strings.ToLower(base)] = true
+		if err := addFile(zw, c, base, zip.Store); err != nil {
 			return err
 		}
 	}

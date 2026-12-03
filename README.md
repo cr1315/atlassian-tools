@@ -9,7 +9,7 @@ Atlassian Cloud（今は Confluence）のページとフォルダを、手元の
 
 ```bash
 atc export -r <ページの URL>                        # ページと子孫を <ID>_<タイトル>.page.zip に
-atc import -u <ページの URL> 330137615_promote.page.zip   # そのページを更新（子は children/ の中から）
+atc import -u <ページの URL> 330137615_promote.page.zip   # そのページを更新（中の子のアーカイブも）
 atc import -p <親の URL> sonar.page.zip
 ```
 
@@ -21,11 +21,11 @@ machine example.atlassian.net
   password <API トークン>
 ```
 
-アーカイブは 2 種類です。子は、親のアーカイブの中の `children/` に入れます。作り方（AI に作ってもらうときも）は [docs/archive-format.md](docs/archive-format.md) にあります。
+アーカイブは 2 種類です。子は、親のアーカイブの中に、アーカイブのまま置きます。作り方（AI に作ってもらうときも）は [docs/archive-format.md](docs/archive-format.md) にあります。
 
 ```
-<ID>_<名前>.page.zip     page.xhtml（先頭の <title> がタイトル）・page.json・図・children/
-<ID>_<名前>.folder.zip   folder.json・children/
+<ID>_<名前>.page.zip     page.xhtml（先頭の <title> がタイトル）・meta.json・図・子のアーカイブ
+<ID>_<名前>.folder.zip   meta.json・子のアーカイブ
 ```
 
 ## 開発

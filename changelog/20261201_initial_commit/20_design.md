@@ -175,16 +175,15 @@ type PushOptions struct { Title, Message string; Prune bool; Log io.Writer }   /
 func Push(ctx context.Context, c *api.Client, dir string, t Target, o PushOptions) (pageID string, err error)
 func Mark(data []byte) string   // 印：sha256:<16 進の小文字>
 
-// ページ → 空のフォルダ。children は page.json の children（-r のとき。bulk が子を数えてから渡す）
+// ページ → 空のフォルダ。children は meta.json の children（-r のとき。bulk が子を数えてから渡す）
 func Pull(ctx context.Context, c *api.Client, p *api.Content, dir string, children []MetaChild) (attachments int, err error)
 
-// page.json
-type Meta struct { ID, Title string; Version int; Space, Site, ExportedAt string;
-                   Attachments []MetaAttachment; Children []MetaChild `json:",omitempty"` }   // MetaChild は {ID, Title, Type}
-func ReadMeta(dir string) (*Meta, error)   // なければ nil, nil
+// meta.json（ページもフォルダも同じ名前・同じ型。Type は page か folder。Version と Attachments はページだけ）
+type Meta struct { Type, ID, Title string; Version int; Space, Site, ExportedAt string;
+                   Attachments []MetaAttachment; Children []MetaChild }   // MetaChild は {ID, Title, Type}
+func ReadMeta(dir string) (*Meta, error)   // なければ nil, nil。Type と拡張子の突き合わせは bulk がする
 
 // フォルダ（Confluence のフォルダ）。本文・図はない
-type FolderMeta struct { Type, ID, Title, Space, Site, ExportedAt string; Children []MetaChild `json:",omitempty"` }
 func PushFolder(ctx context.Context, c *api.Client, t Target, title string) (folderID string, err error)   // タイトルが同じなら何も送らない
 func PullFolder(c *api.Client, f *api.Content, dir string, children []MetaChild) error
 ```
@@ -200,7 +199,7 @@ type Kind int                                   // KindPage / KindFolder
 type Name struct { Kind Kind; Prefix, Rest string }
 func ParseName(filename string) (Name, error)   // .page.zip / .folder.zip を読む（初版にある）
 func FileName(k Kind, id, title string) string  // 書き出すときの名前（初版にある）
-type Unpacked struct { Kind Kind; Dir string; Children []string; Warnings []string }   // 展開した 1 件。Children は children/ の中のアーカイブ（名前の順）
+type Unpacked struct { Kind Kind; Dir string; Children []string; Warnings []string }   // 展開した 1 件。Children は中の子のアーカイブ（名前の順）
 func Unpack(zipPath, tmp string) (*Unpacked, error)   // 1 段だけ展開する（子のアーカイブは展開しない）
 func Pack(dir string, children []string, out string) error          // ページ（フォルダ）のフォルダと、子のアーカイブから作る
 
@@ -219,11 +218,12 @@ func ExportChildren(ctx context.Context, c *api.Client, parentID, outDir string,
 ```
 
 - **入れ子のアーカイブは、1 段ずつ展開します。** 親を展開して書き込み、ID が決まってから子を 1 つずつ展開して書き込みます。一度に全部を展開しないのは、子の入れ先が親を書き込むまで決まらないためと、作業フォルダを小さく保つためです。
-- **書き出しは、葉から作ります。** 子孫を一時フォルダに書き出してアーカイブにし、それを親の `children/` に入れてから、親のアーカイブを作ります。
+- **書き出しは、葉から作ります。** 子孫を一時フォルダに書き出してアーカイブにし、それを親のページのフォルダの隣に置いて、親のアーカイブの中（`page.xhtml` と同じ所）に入れます。
+- 子は、ページのフォルダの直下にある、名前が `.page.zip`・`.folder.zip` で終わるファイルです（決まった名前のフォルダは置かない）。そのため、そういう名前の添付は書き出しで止めます（`Pack` が止める）。黙って子と取り違えないためです。
 - 展開：`os.MkdirTemp` の下に、`defer os.RemoveAll`。名前が `..` で外に出るもの、絶対パスのものは止めます。Go の `archive/zip` は、UTF-8 の印のない名前もバイトのまま読むので、Info-ZIP の zip の UTF-8 の名前はそのまま正しく読めます。
 - 作成：`zip.Writer` で、相対パス（`/` 区切り）で入れます。名前が ASCII でなければ、Go が UTF-8 の印を付けます。中のアーカイブは圧縮しない（`zip.Store`）。
 - DecideTarget は、種類（ページかフォルダ）も合わせて当てます。同じタイトルのページとフォルダが親の直下にあっても、取り違えません。親の直下に、同じ種類・同じタイトルのものが 2 つあれば（フォルダの名前の変更では起こりうる）、どちらにも入れずに止めます。
-- 子を取り込む順番は、親の `page.json` の `children` の順です。`children` の項目と子のアーカイブは、書き出したときの名前（`<ID>_<名前>`）の先頭の数字と種類で突き合わせます。これは並べるためだけで、入れ先は DecideTarget が決めます。合わないものは、その後ろに名前の順で並べます。
+- 子を取り込む順番は、親の `meta.json` の `children` の順です。`children` の項目と子のアーカイブは、書き出したときの名前（`<ID>_<名前>`）の先頭の数字と種類で突き合わせます。これは並べるためだけで、入れ先は DecideTarget が決めます。合わないものは、その後ろに名前の順で並べます。
 - 書き出しは、一時フォルダで葉から作り、出力フォルダの隣の一時ファイルに書いてから名前を変えます。途中で止まっても、半端なアーカイブを残しません。`-p` では、書き始める前に、すべての子の名前がまだないかを確かめます。
 
 ### 3.5 ① `internal/confluence/cli`

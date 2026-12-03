@@ -33,7 +33,7 @@ func img(name string) string {
 	return `<ac:image><ri:attachment ri:filename="` + name + `" /></ac:image>`
 }
 
-// tree はアーカイブの中を、入れ子のまま「パス」の行にする（children/ の中のアーカイブも開く）。
+// tree はアーカイブの中を、入れ子のまま「パス」の行にする（中の子のアーカイブも開く）。
 func tree(t *testing.T, zipPath string) []string {
 	t.Helper()
 	b, err := os.ReadFile(zipPath)
@@ -52,7 +52,7 @@ func treeBytes(t *testing.T, name string, b []byte) []string {
 	var out []string
 	for _, f := range zr.File {
 		out = append(out, name+"/"+f.Name)
-		if strings.HasPrefix(f.Name, "children/") {
+		if strings.HasSuffix(f.Name, ".page.zip") || strings.HasSuffix(f.Name, ".folder.zip") {
 			r, _ := f.Open()
 			inner, _ := io.ReadAll(r)
 			_ = r.Close()
@@ -114,22 +114,21 @@ func TestExportTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := x.root + "_親.page.zip"
-	a := r + "/children/" + x.child + "_子_A.page.zip"
-	f := r + "/children/" + x.folder + "_資料.folder.zip"
-	g := f + "/children/" + x.grand + "_孫.page.zip"
-	gf := f + "/children/" + x.grandFolder + "_孫フォルダ.folder.zip"
+	a := r + "/" + x.child + "_子_A.page.zip"
+	f := r + "/" + x.folder + "_資料.folder.zip"
+	g := f + "/" + x.grand + "_孫.page.zip"
+	gf := f + "/" + x.grandFolder + "_孫フォルダ.folder.zip"
 	want := []string{
-		r + "/children/" + x.child + "_子_A.page.zip", a + "/page.json", a + "/page.xhtml", a + "/図 1.png", a + "/手.png",
-		r + "/children/" + x.folder + "_資料.folder.zip", f + "/children/" + x.grand + "_孫.page.zip", f + "/children/" + x.grandFolder + "_孫フォルダ.folder.zip",
-		f + "/folder.json", g + "/page.json", g + "/page.xhtml", gf + "/folder.json",
-		r + "/page.json", r + "/page.xhtml",
+		a, a + "/meta.json", a + "/page.xhtml", a + "/図 1.png", a + "/手.png",
+		f, g, gf, f + "/meta.json", g + "/meta.json", g + "/page.xhtml", gf + "/meta.json",
+		r + "/meta.json", r + "/page.xhtml",
 	}
 	slices.Sort(want)
 	if got := tree(t, z); !slices.Equal(got, want) {
 		t.Errorf("木 =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	var m page.Meta
-	if err := json.Unmarshal(readInZip(t, z, "page.json"), &m); err != nil {
+	if err := json.Unmarshal(readInZip(t, z, "meta.json"), &m); err != nil {
 		t.Fatal(err)
 	}
 	wantChildren := []page.MetaChild{{ID: x.child, Title: "子 A", Type: "page"}, {ID: x.folder, Title: "資料", Type: "folder"}}
@@ -147,11 +146,11 @@ func TestExportTree(t *testing.T) {
 	if _, err := Export(ctx, c, x.root, out, ExportOptions{Force: true}); err != nil {
 		t.Fatal(err)
 	}
-	if got := tree(t, z); slices.ContainsFunc(got, func(p string) bool { return strings.Contains(p, "children/") }) {
+	if got := tree(t, z); slices.ContainsFunc(got, func(p string) bool { return strings.Count(p, ".zip") > 1 }) {
 		t.Errorf("-r なしで上書きしたのに子がある: %v", got)
 	}
 	var m2 page.Meta
-	if err := json.Unmarshal(readInZip(t, z, "page.json"), &m2); err != nil || m2.Children != nil {
+	if err := json.Unmarshal(readInZip(t, z, "meta.json"), &m2); err != nil || m2.Children != nil {
 		t.Errorf("-r なしの children = %+v", m2.Children)
 	}
 	if info, err := os.Stat(z); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o644 {
@@ -167,11 +166,22 @@ func TestExportTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := tree(t, fz); !slices.Equal(got, []string{x.folder + "_資料.folder.zip/folder.json"}) {
+	if got := tree(t, fz); !slices.Equal(got, []string{x.folder + "_資料.folder.zip/meta.json"}) {
 		t.Errorf("フォルダ = %v", got)
 	}
 	if _, err := Export(ctx, c, x.board, out, ExportOptions{}); err == nil {
 		t.Error("ホワイトボードを書き出した")
+	}
+
+	// 名前が .page.zip で終わる添付は、子と区別できないので止める（半端なアーカイブも残さない）
+	odd := s.AddPage(x.root, "変な添付", "")
+	s.AddAttachment(odd, "前の書き出し.page.zip", []byte("z"), "")
+	before, _ := os.ReadDir(out)
+	if _, err := Export(ctx, c, odd, out, ExportOptions{}); err == nil || !strings.Contains(err.Error(), "区別できない") {
+		t.Errorf("名前が .page.zip で終わる添付 = %v", err)
+	}
+	if after, _ := os.ReadDir(out); len(after) != len(before) {
+		t.Errorf("出力が増えた: %v", after)
 	}
 }
 
@@ -366,7 +376,7 @@ func TestImportMatching(t *testing.T) {
 	}
 
 	// ページと同じタイトルのフォルダは、取り違えない
-	fz := writeZip(t, dir, "手順.folder.zip", map[string]string{"folder.json": `{"type":"folder","title":"手順"}`})
+	fz := writeZip(t, dir, "手順.folder.zip", map[string]string{"meta.json": `{"type":"folder","title":"手順"}`})
 	fid, err := Import(ctx, c, fz, under, ImportOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -380,7 +390,7 @@ func TestImportMatching(t *testing.T) {
 
 	// <title> で名前を変えたアーカイブを -p で → ID で当たって、同じページの名前が変わる
 	meta := `{"id":"` + id1 + `","title":"手順","site":"` + s.Site() + `"}`
-	rz := writeZip(t, dir, "x.page.zip", map[string]string{"page.xhtml": "<title>新しい手順</title>\n<p>2</p>", "page.json": meta})
+	rz := writeZip(t, dir, "x.page.zip", map[string]string{"page.xhtml": "<title>新しい手順</title>\n<p>2</p>", "meta.json": meta})
 	if id, err := Import(ctx, c, rz, under, ImportOptions{}); err != nil || id != id1 {
 		t.Errorf("名前を変えた = %s, %v", id, err)
 	}
@@ -388,7 +398,7 @@ func TestImportMatching(t *testing.T) {
 		t.Errorf("タイトル = %s", got.Title)
 	}
 
-	// 名前の先頭の数字を ID として読まない（一番上も children/ の中も）
+	// 名前の先頭の数字を ID として読まない（一番上も子も）
 	other := s.AddPage(root, "関係ない", "<p>keep</p>")
 	inner := writeZip(t, dir, other+"_子.page.zip", map[string]string{"page.xhtml": "<p>c</p>"})
 	nz := writeZip(t, dir, other+"_番号.page.zip", map[string]string{"page.xhtml": "<p>n</p>"}, inner)
@@ -403,10 +413,20 @@ func TestImportMatching(t *testing.T) {
 		t.Errorf("子 = %+v", kids)
 	}
 
-	// 別のサイトの page.json の id では当てない（タイトルで探す）
-	wz := writeZip(t, dir, "w.page.zip", map[string]string{"page.xhtml": "<p>w</p>", "page.json": `{"id":"` + id1 + `","title":"別サイト","site":"https://other.atlassian.net"}`})
+	// 別のサイトの meta.json の id では当てない（タイトルで探す）
+	wz := writeZip(t, dir, "w.page.zip", map[string]string{"page.xhtml": "<p>w</p>", "meta.json": `{"id":"` + id1 + `","title":"別サイト","site":"https://other.atlassian.net"}`})
 	if id, err := Import(ctx, c, wz, under, ImportOptions{}); err != nil || id == id1 {
 		t.Errorf("別のサイト = %s, %v", id, err)
+	}
+
+	// meta.json の type が拡張子と違えば止める（何も書かない）
+	s.ResetRequests()
+	mz := writeZip(t, dir, "m.page.zip", map[string]string{"page.xhtml": "<p/>", "meta.json": `{"type":"folder","title":"取り違え"}`})
+	if _, err := Import(ctx, c, mz, under, ImportOptions{}); err == nil || !strings.Contains(err.Error(), "種類の取り違え") {
+		t.Errorf("type の食い違い = %v", err)
+	}
+	if w := s.Writes(); len(w) != 0 {
+		t.Errorf("書き込んだ: %+v", w)
 	}
 }
 
@@ -418,12 +438,12 @@ func TestImportTitleAndOrder(t *testing.T) {
 
 	b := writeZip(t, dir, "02_B.page.zip", map[string]string{"page.xhtml": "<p/>"})
 	a := writeZip(t, dir, "01_A.page.zip", map[string]string{"page.xhtml": "<title>A の title</title>"})
-	f := writeZip(t, dir, "500_F.folder.zip", map[string]string{"folder.json": `{"type":"folder","title":"F の json"}`})
-	p300 := writeZip(t, dir, "300_P.page.zip", map[string]string{"page.xhtml": "<p/>", "page.json": `{"title":"P の json"}`})
+	f := writeZip(t, dir, "500_F.folder.zip", map[string]string{"meta.json": `{"type":"folder","title":"F の json"}`})
+	p300 := writeZip(t, dir, "300_P.page.zip", map[string]string{"page.xhtml": "<p/>", "meta.json": `{"type":"page","title":"P の json"}`})
 	// children の順：500（フォルダ）、300（ページ）。書いていない 01_A・02_B は、その後ろに名前の順
 	top := writeZip(t, dir, "親.page.zip", map[string]string{
 		"page.xhtml": "<title></title><p/>",
-		"page.json":  `{"title":"親の json","children":[{"id":"500","title":"F","type":"folder"},{"id":"300","title":"P","type":"page"}]}`,
+		"meta.json":  `{"title":"親の json","children":[{"id":"500","title":"F","type":"folder"},{"id":"300","title":"P","type":"page"}]}`,
 	}, b, a, f, p300)
 
 	id, err := Import(ctx, c, top, Into{Kind: UnderParent, ID: root, ParentKind: api.KindPage}, ImportOptions{Title: "-t のタイトル"})
@@ -460,7 +480,7 @@ func TestDecideTitle(t *testing.T) {
 	}{
 		{"-t", " t ", map[string]string{"page.xhtml": "<title>x</title>"}, UnderParent, "t"},
 		{"title", "", map[string]string{"page.xhtml": "<title> A &amp; B </title>"}, UnderParent, "A & B"},
-		{"空の title は飛ばす", "", map[string]string{"page.xhtml": "<title></title>", "page.json": `{"title":"json"}`}, UnderParent, "json"},
+		{"空の title は飛ばす", "", map[string]string{"page.xhtml": "<title></title>", "meta.json": `{"title":"json"}`}, UnderParent, "json"},
 		{"h1 はタイトルではない", "", map[string]string{"page.xhtml": "<h1>見出し</h1>"}, UnderParent, "名前"},
 		{"更新なら今のまま", "", map[string]string{"page.xhtml": "<p/>"}, IntoPage, ""},
 	}

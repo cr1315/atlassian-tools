@@ -5,13 +5,12 @@
 //
 //	<ページ ID>_<名前>.page.zip
 //	├── page.xhtml          先頭の <title> がタイトルの場所
-//	├── page.json
+//	├── meta.json
 //	├── 図…
-//	└── children/           子（.page.zip / .folder.zip）。孫は子のアーカイブの中の children/
-//	    ├── 01_<名前>.page.zip
-//	    └── 02_<名前>.folder.zip
+//	├── 01_<名前>.page.zip  子（.page.zip / .folder.zip）。孫は子のアーカイブの中
+//	└── 02_<名前>.folder.zip
 //
 //	<フォルダ ID>_<名前>.folder.zip
-//	├── folder.json
-//	└── children/
+//	├── meta.json
+//	└── 01_<名前>.page.zip
 package archive

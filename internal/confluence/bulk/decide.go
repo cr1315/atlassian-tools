@@ -30,32 +30,23 @@ type Into struct {
 	ParentKind api.Kind
 }
 
-// meta はアーカイブの page.json か folder.json のうち、取り込むときに読むもの（ID・タイトル・サイト・子）。
-type meta struct {
-	ID, Title, Site string
-	Children        []page.MetaChild
-}
-
-func readMeta(u *archive.Unpacked) (*meta, error) {
-	if u.Kind == archive.KindFolder {
-		m, err := page.ReadFolderMeta(u.Dir)
-		if err != nil || m == nil {
-			return nil, err
-		}
-		return &meta{m.ID, m.Title, m.Site, m.Children}, nil
-	}
+// readMeta はアーカイブの meta.json を読む（なければ nil, nil）。type がアーカイブの種類と違えば止める。
+func readMeta(u *archive.Unpacked) (*page.Meta, error) {
 	m, err := page.ReadMeta(u.Dir)
 	if err != nil || m == nil {
 		return nil, err
 	}
-	return &meta{m.ID, m.Title, m.Site, m.Children}, nil
+	if want := string(apiKind(u.Kind)); m.Type != "" && m.Type != want {
+		return nil, fmt.Errorf("%s の type（%s）が、アーカイブの種類（%s）と違います（種類の取り違え）", page.MetaFile, m.Type, want)
+	}
+	return m, nil
 }
 
 // DecideTitle はタイトルを決める（changelog/20261201_initial_commit/10_requirement.md の 3.3）。上から順に、最初に見つかったもの。
 //
 //  1. override（-t）
 //  2. page.xhtml の先頭の <title> の文字（空なら次へ。フォルダにはない）
-//  3. page.json（folder.json）の title
+//  3. meta.json の title
 //  4. IntoPage なら ""（今のタイトルのまま）。UnderParent ならアーカイブの名前（拡張子と、先頭の <数字>_ を除く）
 func DecideTitle(override string, u *archive.Unpacked, name archive.Name, k Kind) (string, error) {
 	if t := strings.TrimSpace(override); t != "" {
@@ -83,14 +74,14 @@ func DecideTitle(override string, u *archive.Unpacked, name archive.Name, k Kind
 	if t := strings.TrimSpace(name.Rest); t != "" {
 		return t, nil
 	}
-	return "", errors.New("タイトルが決まりません（-t、先頭の <title>、page.json の title、アーカイブの名前のどれもない）")
+	return "", errors.New("タイトルが決まりません（-t、先頭の <title>、meta.json の title、アーカイブの名前のどれもない）")
 }
 
 // DecideTarget は入れ先を決める（changelog/20261201_initial_commit/10_requirement.md の 3.3）。
 //
 //   - IntoPage：into.ID を更新
 //   - UnderParent：上から順に、最初に当たったもの
-//     1. page.json（folder.json）の site が同じで、その id が親の直下にあれば、それを更新（種類も同じとき）
+//     1. meta.json の site が同じで、その id が親の直下にあれば、それを更新（種類も同じとき）
 //     2. 親の直下に、同じ種類で同じタイトルのものがあれば、それを更新
 //     3. どちらもなければ、親の下に作る
 //

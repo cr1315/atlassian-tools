@@ -42,7 +42,7 @@ export:
   -p, --parent <URL>       親の直下の子を 1 つずつ書き出す（親は書き出さない）
   -o, --output-dir <場所>  出力フォルダ（なければ作る。省略すると今のフォルダ）
   -f, --force              同じ名前のアーカイブを上書きする
-  -r, --recursive          子孫もアーカイブの中の children/ に入れる
+  -r, --recursive          子孫もアーカイブの中に入れる
 
 共通:
   -e, --email <アドレス>   .netrc の login もこのアドレスの行を使う

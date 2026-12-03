@@ -12,25 +12,25 @@ import (
 
 // ファイルの名前（changelog/20261201_initial_commit/10_requirement.md の 4.1）。
 const (
-	BodyFile       = "page.xhtml"
-	MetaFile       = "page.json"
-	FolderMetaFile = "folder.json"
-	ChildrenDir    = "children"
+	BodyFile = "page.xhtml"
+	MetaFile = "meta.json" // ページもフォルダも同じ名前
 )
 
-// Meta は page.json。取り込むときに読むのは Title・Site・ID・Children だけで、ほかは知らせるための情報。
+// Meta は meta.json。ページもフォルダも同じ形（Version と Attachments はページだけ）。
+// 取り込むときに読むのは Type・Title・Site・ID・Children だけで、ほかは知らせるための情報。
 type Meta struct {
+	Type        string           `json:"type"` // page か folder
 	ID          string           `json:"id"`
 	Title       string           `json:"title"`
-	Version     int              `json:"version"`
+	Version     int              `json:"version,omitempty"`
 	Space       string           `json:"space"`
 	Site        string           `json:"site"`
 	ExportedAt  string           `json:"exportedAt"`
-	Attachments []MetaAttachment `json:"attachments"`
+	Attachments []MetaAttachment `json:"attachments,omitempty"`
 	Children    []MetaChild      `json:"children,omitempty"`
 }
 
-// MetaAttachment は page.json の attachments の 1 件。
+// MetaAttachment は meta.json の attachments の 1 件。
 type MetaAttachment struct {
 	Title     string `json:"title"`
 	MediaType string `json:"mediaType"`
@@ -44,31 +44,10 @@ type MetaChild struct {
 	Type  string `json:"type"`
 }
 
-// FolderMeta は folder.json。
-type FolderMeta struct {
-	Type       string      `json:"type"` // いつも folder
-	ID         string      `json:"id"`
-	Title      string      `json:"title"`
-	Space      string      `json:"space"`
-	Site       string      `json:"site"`
-	ExportedAt string      `json:"exportedAt"`
-	Children   []MetaChild `json:"children,omitempty"`
-}
-
-// ReadMeta は dir の page.json を読む。なければ nil, nil。
+// ReadMeta は dir の meta.json を読む。なければ nil, nil。
 func ReadMeta(dir string) (*Meta, error) {
 	var m Meta
 	ok, err := readJSON(filepath.Join(dir, MetaFile), &m)
-	if !ok {
-		return nil, err
-	}
-	return &m, nil
-}
-
-// ReadFolderMeta は dir の folder.json を読む。なければ nil, nil。
-func ReadFolderMeta(dir string) (*FolderMeta, error) {
-	var m FolderMeta
-	ok, err := readJSON(filepath.Join(dir, FolderMetaFile), &m)
 	if !ok {
 		return nil, err
 	}

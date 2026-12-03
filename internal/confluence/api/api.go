@@ -27,7 +27,7 @@ type Client struct {
 // New は c で Confluence に要求を送る Client を作る。
 func New(c *atlassian.Client) *Client { return &Client{c: c} }
 
-// Site は要求を送るサイト（page.json の site に書く）。
+// Site は要求を送るサイト（meta.json の site に書く）。
 func (c *Client) Site() atlassian.Site { return c.c.Site }
 
 // Content はページかフォルダ。Body はページのときだけ（ストレージ形式）。

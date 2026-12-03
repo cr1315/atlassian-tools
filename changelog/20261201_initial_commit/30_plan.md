@@ -81,21 +81,21 @@ unset TOKEN
 
 - `ParseTitle`・`FormatTitle`・`HTMLDecode`・`HTMLEscape` は初版にある。
 - `Push`：図がそろっているかを書き込む前に確かめる → 本文（先頭の `<title>` と BOM を除く）を版 + 1 で送る（作るときは POST）→ 図（印で比べる）→ prune（印のあるものだけ）。
-- `Pull`：本文の先頭に `FormatTitle` を足して `page.xhtml`、`page.json`、すべての添付。
+- `Pull`：本文の先頭に `FormatTitle` を足して `page.xhtml`、`meta.json`、すべての添付。
 - `PushFolder`・`PullFolder`：タイトルだけ。タイトルが違えば v1 の PUT で変える（Gate 0）。
 - テスト：[10_requirement.md の 9 章](10_requirement.md#9-受け入れの基準)のうち、図・prune・印・名前に日本語・空白・`;` `,` を含む図、図が足りないときに何も送らないこと。
 
 ## Phase 5：`internal/confluence/archive`
 
 - `ParseName`・`SafeName`・`FileName` は初版にある。
-- `Unpack`：1 段だけ展開する。zip の外に出る名前（`..`、絶対パス）を止める。UTF-8 の印のない名前も UTF-8 として読む。`page.xhtml` の置き場所（直下か、直下のフォルダ 1 つの中。`children/` の中は数えない）、`.folder.zip` の中の `page.xhtml` を止める、`children/` の中のアーカイブ以外を警告する。
+- `Unpack`：1 段だけ展開する。zip の外に出る名前（`..`、絶対パス）を止める。UTF-8 の印のない名前も UTF-8 として読む。`page.xhtml` の置き場所（直下か、直下のフォルダ 1 つの中）、`.folder.zip` の中の `page.xhtml` を止める、深いところのアーカイブを警告する。
 - `Pack`：ページ（フォルダ）のフォルダと、子のアーカイブから作る。中のアーカイブは `zip.Store`。
 - テスト：上のすべて。Info-ZIP の zip（UTF-8 の印なし）は、テストの中で `zip.FileHeader` の `NonUTF8` を立てて作る。
 
 ## Phase 6：② `internal/confluence/bulk`
 
 - `DecideTitle`・`DecideTarget`（種類も合わせて当てる）。
-- `Import`：一番上を展開 → タイトルと入れ先を決める → 書き込む → 子を `children` の順（なければ名前の順）に 1 つずつ。`-t` は一番上だけ。アーカイブの名前の先頭の数字を ID として読まない（一番上も `children/` の中も）。
+- `Import`：一番上を展開 → タイトルと入れ先を決める → 書き込む → 子を `children` の順（なければ名前の順）に 1 つずつ。`-t` は一番上だけ。アーカイブの名前の先頭の数字を ID として読まない（一番上も子も）。
 - `Export`・`ExportChildren`：子は v2 の `direct-children`。ページとフォルダ以外は警告して飛ばす。葉から作る。`children` に `type` を入れる。
 - テスト：[10_requirement.md の 9 章](10_requirement.md#9-受け入れの基準)の 1 の木・往復・当て方の項目。
 
@@ -112,7 +112,7 @@ unset TOKEN
 
 - 人が branch を main に merge する。`VERSION`（`0.1.0`）がどのタグより新しいので、`release.yml` がタグ `v0.1.0` を打ってリリースを作る（[20_design.md の 5.3](20_design.md#53-リリース)）。
 - rayrc（別のリポジトリ）：install（`libs/bin/` に入れる）と、入口の関数（`Import-ConfluencePage` → `atc import` など）。
-- Claude のスキル create-confluence-page：zip の作り方を `.page.zip`（子は `children/`）に直す。
+- Claude のスキル create-confluence-page：zip の作り方を `.page.zip`（子はアーカイブの中に置く。[docs/archive-format.md](../../docs/archive-format.md)）に直す。
 
 ## 進み具合（2026-12-03）
 
@@ -139,7 +139,8 @@ unset TOKEN
 
 | 項目 | 状態 | 中身 |
 |---|---|---|
-| 子の置き場所 | 決めた | アーカイブの中の `children/`（図と名前がぶつからない） |
+| 子の置き場所 | 決めた | アーカイブの中の、ページのフォルダの直下（`page.xhtml` と並べる）。2026-12-03 に `children/` をやめた（種類は二重の拡張子で決まるので、フォルダは要らない）。`.page.zip`・`.folder.zip` で終わる名前の添付は扱えない |
+| `meta.json` | 決めた | ページもフォルダも `meta.json`（2026-12-03 に `page.json`・`folder.json` から変えた。種類が増えても名前を変えない）。中の `type` が拡張子と違えば止める |
 | `import -r` | 決めた | なくす。アーカイブに子があれば、いつも子まで取り込む |
 | ただの `.zip`（シェル版の形式） | 決めた | 受け付けない。書き出し直す |
 | `-t` | 決めた | 一番上のアーカイブにだけ効く |
