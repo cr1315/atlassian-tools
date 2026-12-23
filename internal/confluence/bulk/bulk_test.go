@@ -255,7 +255,7 @@ func TestRoundTrip(t *testing.T) {
 
 	// そのまま取り込む（-u）：新しいページもフォルダもできない。印のない添付は 1 回だけ上げ直す
 	s.ResetRequests()
-	if _, err := Import(ctx, c, z, Into{Kind: IntoPage, ID: x.root}, ImportOptions{Prune: true}); err != nil {
+	if _, err := Import(ctx, c, z, Into{Kind: IntoPage, ID: x.root}, ImportOptions{Prune: true, Recursive: true}); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(s, x.space); n != before {
@@ -281,7 +281,7 @@ func TestRoundTrip(t *testing.T) {
 
 	// 2 回目（-p で親の下に）：ID で当たる。何も上げない
 	s.ResetRequests()
-	if _, err := Import(ctx, c, z, Into{Kind: UnderParent, ID: x.space, ParentKind: api.KindPage}, ImportOptions{Prune: true}); err != nil {
+	if _, err := Import(ctx, c, z, Into{Kind: UnderParent, ID: x.space, ParentKind: api.KindPage}, ImportOptions{Prune: true, Recursive: true}); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(s, x.space); n != before || len(s.Creates()) != 0 || uploads() != 0 {
@@ -310,7 +310,7 @@ func TestImportIntoAnotherParent(t *testing.T) {
 		s.SetTitle(id, ct.Title+"（元）") // フォルダの名前を変える API はないので、人が画面で変えたことにする
 	}
 
-	id, err := Import(ctx, c, z, Into{Kind: UnderParent, ID: other, ParentKind: api.KindFolder}, ImportOptions{Prune: true})
+	id, err := Import(ctx, c, z, Into{Kind: UnderParent, ID: other, ParentKind: api.KindFolder}, ImportOptions{Prune: true, Recursive: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +400,7 @@ func TestImportMatching(t *testing.T) {
 	other := s.AddPage(root, "関係ない", "<p>keep</p>")
 	inner := writeZip(t, dir, other+"_子.page.zip", map[string]string{"page.xhtml": "<p>c</p>"})
 	nz := writeZip(t, dir, other+"_番号.page.zip", map[string]string{"page.xhtml": "<p>n</p>"}, inner)
-	nid, err := Import(ctx, c, nz, under, ImportOptions{})
+	nid, err := Import(ctx, c, nz, under, ImportOptions{Recursive: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +444,7 @@ func TestImportTitleAndOrder(t *testing.T) {
 		"meta.json":  `{"title":"親の json","children":[{"id":"500","title":"F","type":"folder"},{"id":"300","title":"P","type":"page"}]}`,
 	}, b, a, f, p300)
 
-	id, err := Import(ctx, c, top, Into{Kind: UnderParent, ID: root, ParentKind: api.KindPage}, ImportOptions{Title: "-t のタイトル"})
+	id, err := Import(ctx, c, top, Into{Kind: UnderParent, ID: root, ParentKind: api.KindPage}, ImportOptions{Title: "-t のタイトル", Recursive: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -471,7 +471,7 @@ func TestImportFolderTitleDiffers(t *testing.T) {
 	fz := writeZip(t, dir, f+"_今の名前.folder.zip", map[string]string{"meta.json": `{"type":"folder","title":"新しい名前"}`}, kid)
 
 	var log bytes.Buffer
-	id, err := Import(ctx, c, fz, Into{Kind: IntoPage, ID: f}, ImportOptions{Log: &log})
+	id, err := Import(ctx, c, fz, Into{Kind: IntoPage, ID: f}, ImportOptions{Recursive: true, Log: &log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,6 +486,35 @@ func TestImportFolderTitleDiffers(t *testing.T) {
 	}
 	if kids := s.Children(f); len(kids) != 1 || kids[0].Title != "子" || kids[0].Body != "<p>c</p>" {
 		t.Errorf("子 = %+v（取り込みは続ける）", kids)
+	}
+}
+
+// -r がなければ、一番上だけを取り込み、中の子は取り込まずに数を知らせる。
+func TestImportWithoutRecursive(t *testing.T) {
+	c, s := newClient(t)
+	ctx := context.Background()
+	root := s.AddPage("", "ルート", "")
+	dir := t.TempDir()
+	a := writeZip(t, dir, "01_A.page.zip", map[string]string{"page.xhtml": "<p>a</p>"})
+	f := writeZip(t, dir, "02_F.folder.zip", map[string]string{"meta.json": `{"type":"folder"}`})
+	top := writeZip(t, dir, "親.page.zip", map[string]string{"page.xhtml": "<p>親</p>"}, a, f)
+
+	var log bytes.Buffer
+	id, err := Import(ctx, c, top, Into{Kind: UnderParent, ID: root, ParentKind: api.KindPage}, ImportOptions{Log: &log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(id); got.Title != "親" || got.Body != "<p>親</p>" {
+		t.Errorf("一番上 = %+v", got)
+	}
+	if kids := s.Children(id); len(kids) != 0 {
+		t.Errorf("子を取り込んだ: %+v", kids)
+	}
+	if len(s.Creates()) != 1 {
+		t.Errorf("作った数 = %d, want 1", len(s.Creates()))
+	}
+	if !strings.Contains(log.String(), "子のアーカイブ 2 個は取り込みませんでした（子まで取り込むなら -r）") {
+		t.Errorf("知らせ = %q", log.String())
 	}
 }
 
