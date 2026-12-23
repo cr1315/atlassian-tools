@@ -213,7 +213,8 @@ type Into struct { Kind Kind; ID string; ParentKind api.Kind }   // ID は -u �
 func DecideTitle(override string, u *archive.Unpacked, name archive.Name, k Kind) (string, error)
 func DecideTarget(ctx context.Context, c *api.Client, into Into, u *archive.Unpacked, title string) (page.Target, error)
 
-type ImportOptions struct { Title, Message string; Prune bool; Log io.Writer }
+func CollectArchives(args []string) ([]string, error)   // import の位置引数（ファイル・フォルダ・パターン）を、取り込むアーカイブの並びにする（3.3）
+type ImportOptions struct { Title, Message string; Prune, Recursive bool; Log io.Writer }
 func Import(ctx context.Context, c *api.Client, zipPath string, into Into, o ImportOptions) (id string, err error)
 
 type ExportOptions struct { Force, Recursive bool; Log io.Writer }
@@ -227,13 +228,16 @@ func ExportChildren(ctx context.Context, c *api.Client, parentID, outDir string,
 - 展開：`os.MkdirTemp` の下に、`defer os.RemoveAll`。名前が `..` で外に出るもの、絶対パスのものは止めます。Go の `archive/zip` は、UTF-8 の印のない名前もバイトのまま読むので、Info-ZIP の zip の UTF-8 の名前はそのまま正しく読めます。
 - 作成：`zip.Writer` で、相対パス（`/` 区切り）で入れます。名前が ASCII でなければ、Go が UTF-8 の印を付けます。中のアーカイブは圧縮しない（`zip.Store`）。
 - DecideTarget は、種類（ページかフォルダ）も合わせて当てます。同じタイトルのページとフォルダが親の直下にあっても、取り違えません。親の直下に、同じ種類・同じタイトルのものが 2 つあれば（本物は、フォルダの名前の変更では重複を止めなかった）、どちらにも入れずに止めます。
+- **位置引数を広げるのは `bulk` です（CollectArchives）。** パターンの展開は本来シェルの役目ですが、集めたものから「アーカイブの名前のものだけ」を選ぶのに、`archive` の名前の決まり（ParseName）が要るためです（`archive` を import してよいのは `bulk` だけ）。展開と選び分けを cli と bulk に分けると、同じ決まりが 2 か所に散るので、まとめてここに置きます。Confluence には問い合わせないので、① cli が接続する前に呼びます。
+- `Recursive` が false なら、子のアーカイブは展開もせず、数だけ知らせます。
 - 子を取り込む順番は、親の `meta.json` の `children` の順です。`children` の項目と子のアーカイブは、書き出したときの名前（`<ID>_<名前>`）の先頭の数字と種類で突き合わせます。これは並べるためだけで、入れ先は DecideTarget が決めます。合わないものは、その後ろに名前の順で並べます。
 - 書き出しは、一時フォルダで葉から作り、出力フォルダの隣の一時ファイルに書いてから名前を変えます。途中で止まっても、半端なアーカイブを残しません。`-p` では、書き始める前に、すべての子の名前がまだないかを確かめます。
 
 ### 3.5 ① `internal/confluence/cli`
 
 - `spf13/pflag` で読みます。標準の `flag` は、最初の位置引数でオプションの読み取りをやめてしまう（`atc import a.zip -p 123` が読めない）ためです。1 文字（`-p`）と長い名前（`--parent`）の両方を持てます。
-- 引数の組み合わせの確かめ（`-u` か `-p` のどちらか 1 つ、`-u`/`-t` と zip の数、`export` のページの指定と `-p`）は、Confluence に問い合わせる前に、ここで済ませます。
+- 位置引数は、いつも手元のパスです（import は取り込むもの、export は出力フォルダ）。ページとフォルダは `-u`・`-p` で渡します。
+- 引数の組み合わせの確かめ（`-u` か `-p` のどちらか 1 つ、`-u`/`-t` と、広げた後のアーカイブの数、`export` の出力フォルダの数と、URL を渡したときの案内）は、Confluence に問い合わせる前に、ここで済ませます。
 - `cmd/atc/main.go` は `os.Exit(cli.Main(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))` だけにします。テストからは `cli.Main` を直接呼べます。
 - 進み具合（「図：x.png（変更なし）」など）は標準エラー出力に出します。標準出力は、のちに機械が読む出力（`--json` など）のために空けておきます。
 - 終わり方は 0（成功）、1（失敗）、2（引数の誤り）。
