@@ -33,7 +33,7 @@ type Prompter interface {
 	PromptSecret(label string) (string, error)
 }
 
-// LookupNetrc は .netrc の行から、host の最初の行を探す（changelog/20261201_initial_commit/10_requirement.md の 3.5）。
+// LookupNetrc は .netrc の行から、host の最初の行を探す（docs/requirement.md の 3.5）。
 //
 //   - machine の大文字・小文字は区別しない
 //   - login が空でなければ、login も同じ（大文字・小文字も同じ）行だけを見る（curl と同じ）
@@ -46,7 +46,7 @@ func LookupNetrc(lines []netrc.Line, host, login string) (netrc.Line, bool) {
 	return netrc.Line{}, false
 }
 
-// ResolveCredentials は host の認証を決める（changelog/20261201_initial_commit/10_requirement.md の 3.5）。
+// ResolveCredentials は host の認証を決める（docs/requirement.md の 3.5）。
 //
 //   - email（-e）が空：machine が合う最初の行。なければメールアドレス、トークンの順に入力を求める
 //   - email がある：machine と login が合う最初の行のトークン。なければトークンの入力を求める

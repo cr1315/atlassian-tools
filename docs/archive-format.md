@@ -4,7 +4,7 @@
 
 - この文書の決まりを守ったアーカイブは、`atc import` でそのまま Confluence に入ります。
 - `atc export` で書き出したアーカイブも同じ形です。書き出したものを直して取り込み直すこともできます。
-- 決まりの正本は [10_requirement.md の 4 章](../changelog/20261201_initial_commit/10_requirement.md#4-形式)です。この文書と食い違ったら、そちらが正です。
+- 決まりの正本は [requirement.md の 4 章](requirement.md#4-形式)です。この文書と食い違ったら、そちらが正です。
 
 ## 1. 全体の流れ
 

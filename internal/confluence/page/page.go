@@ -55,7 +55,7 @@ func Mark(data []byte) string {
 }
 
 // Push はページのフォルダ dir を t に書き込み、ページ ID を返す
-// （changelog/20261201_initial_commit/10_requirement.md の 3.3）。
+// （docs/requirement.md の 3.3）。
 //
 //  1. 本文が参照する図が dir にそろっているかを確かめる（足りなければ、何も書かずに止まる）
 //  2. 本文（先頭の <title> と BOM を除く）を、版 + 1 で送る。作るときは POST

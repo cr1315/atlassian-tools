@@ -20,7 +20,7 @@ type listPage[T any] struct {
 // path は最初のページ（limit を付けておく）。
 //
 // v1 の next は /rest/api/... の形で、_links.base（https://<ホスト>/wiki）につなぐ
-// （changelog/20261201_initial_commit/20_design.md の 3.2）。
+// （docs/design.md の 3.2）。
 func PaginateV1[T any](ctx context.Context, c *Client, path string) ([]T, error) {
 	return paginate[T](ctx, c, path, func(p *listPage[T]) (string, error) {
 		u, err := url.Parse(p.Links.Base)
@@ -34,7 +34,7 @@ func PaginateV1[T any](ctx context.Context, c *Client, path string) ([]T, error)
 // PaginateV2 は v2 の一覧（カーソル）を、_links.next をたどって全件読む。
 //
 // v2 の next は /wiki/api/v2/... の形で、ホストにつなぐ
-// （changelog/20261201_initial_commit/20_design.md の 3.2）。
+// （docs/design.md の 3.2）。
 func PaginateV2[T any](ctx context.Context, c *Client, path string) ([]T, error) {
 	return paginate[T](ctx, c, path, func(p *listPage[T]) (string, error) {
 		return p.Links.Next, nil

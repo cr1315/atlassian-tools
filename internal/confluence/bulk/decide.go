@@ -42,7 +42,7 @@ func readMeta(u *archive.Unpacked) (*page.Meta, error) {
 	return m, nil
 }
 
-// DecideTitle はタイトルを決める（changelog/20261201_initial_commit/10_requirement.md の 3.3）。上から順に、最初に見つかったもの。
+// DecideTitle はタイトルを決める（docs/requirement.md の 3.3）。上から順に、最初に見つかったもの。
 //
 //  1. override（-t）
 //  2. page.xhtml の先頭の <title> の文字（空なら次へ。フォルダにはない）
@@ -77,7 +77,7 @@ func DecideTitle(override string, u *archive.Unpacked, name archive.Name, k Kind
 	return "", errors.New("タイトルが決まりません（-t、先頭の <title>、meta.json の title、アーカイブの名前のどれもない）")
 }
 
-// DecideTarget は入れ先を決める（changelog/20261201_initial_commit/10_requirement.md の 3.3）。
+// DecideTarget は入れ先を決める（docs/requirement.md の 3.3）。
 //
 //   - IntoPage：into.ID を更新
 //   - UnderParent：上から順に、最初に当たったもの
