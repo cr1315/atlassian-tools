@@ -261,8 +261,8 @@ func TestRoundTrip(t *testing.T) {
 	if n := count(s, x.space); n != before {
 		t.Errorf("ページ・フォルダの数 = %d, want %d", n, before)
 	}
-	if s.Count(http.MethodPost, "*") != 0 {
-		t.Errorf("作った: %+v", s.Writes())
+	if c := s.Creates(); len(c) != 0 {
+		t.Errorf("作った: %+v", c)
 	}
 	if n := uploads(); n != 1 {
 		t.Errorf("1 回目に上げた数 = %d, want 1（手.png）", n)
@@ -284,8 +284,8 @@ func TestRoundTrip(t *testing.T) {
 	if _, err := Import(ctx, c, z, Into{Kind: UnderParent, ID: x.space, ParentKind: api.KindPage}, ImportOptions{Prune: true}); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(s, x.space); n != before || s.Count(http.MethodPost, "*") != 0 || uploads() != 0 {
-		t.Errorf("2 回目：数 %d（want %d）、作った %d、上げた %d", n, before, s.Count(http.MethodPost, "*"), uploads())
+	if n := count(s, x.space); n != before || len(s.Creates()) != 0 || uploads() != 0 {
+		t.Errorf("2 回目：数 %d（want %d）、作った %d、上げた %d", n, before, len(s.Creates()), uploads())
 	}
 }
 
@@ -307,9 +307,7 @@ func TestImportIntoAnotherParent(t *testing.T) {
 	}
 	for _, id := range []string{x.folder, x.grandFolder} {
 		ct, _ := s.Get(id)
-		if err := c.RenameFolder(ctx, id, ct.Title+"（元）", ct.Version+1); err != nil {
-			t.Fatal(err)
-		}
+		s.SetTitle(id, ct.Title+"（元）") // フォルダの名前を変える API はないので、人が画面で変えたことにする
 	}
 
 	id, err := Import(ctx, c, z, Into{Kind: UnderParent, ID: other, ParentKind: api.KindFolder}, ImportOptions{Prune: true})
@@ -459,6 +457,35 @@ func TestImportTitleAndOrder(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "F の json,P の json,A の title,B" {
 		t.Errorf("子の順とタイトル = %v（-t は一番上だけ）", got)
+	}
+}
+
+// フォルダのタイトルが違っても、名前は変えずに警告し、子の取り込みは続ける（フォルダの名前を変える API はない）。
+func TestImportFolderTitleDiffers(t *testing.T) {
+	c, s := newClient(t)
+	ctx := context.Background()
+	root := s.AddPage("", "ルート", "")
+	f := s.AddFolder(root, "今の名前")
+	dir := t.TempDir()
+	kid := writeZip(t, dir, "01_子.page.zip", map[string]string{"page.xhtml": "<p>c</p>"})
+	fz := writeZip(t, dir, f+"_今の名前.folder.zip", map[string]string{"meta.json": `{"type":"folder","title":"新しい名前"}`}, kid)
+
+	var log bytes.Buffer
+	id, err := Import(ctx, c, fz, Into{Kind: IntoPage, ID: f}, ImportOptions{Log: &log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != f {
+		t.Errorf("id = %s, want %s", id, f)
+	}
+	if got, _ := s.Get(f); got.Title != "今の名前" || got.Version != 1 {
+		t.Errorf("フォルダ = %+v（変えない）", got)
+	}
+	if !strings.Contains(log.String(), "警告：フォルダ "+f+" のタイトルは「今の名前」のままです。「新しい名前」にするには") {
+		t.Errorf("警告 = %q", log.String())
+	}
+	if kids := s.Children(f); len(kids) != 1 || kids[0].Title != "子" || kids[0].Body != "<p>c</p>" {
+		t.Errorf("子 = %+v（取り込みは続ける）", kids)
 	}
 }
 

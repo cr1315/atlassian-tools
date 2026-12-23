@@ -41,13 +41,61 @@ func TestGet(t *testing.T) {
 	if *got != want {
 		t.Errorf("Get(フォルダ) = %+v, want %+v", *got, want)
 	}
-	if _, err := c.Get(ctx, "999"); !atlassian.IsStatus(err, 404) {
+	w := s.AddOther("whiteboard", p, "ボード")
+	if got, err := c.Get(ctx, w); err != nil || *got != (Content{Kind: "whiteboard", ID: w}) {
+		t.Errorf("Get(ホワイトボード) = %+v, %v（種類と ID だけ）", got, err)
+	}
+	if _, err := c.Get(ctx, "999"); err == nil || !strings.Contains(err.Error(), "999 が見つかりません") {
 		t.Errorf("ない ID = %v", err)
 	}
 	for _, bad := range []string{"", "1/../2", "12a", "att1"} {
 		if _, err := c.Get(ctx, bad); err == nil || !strings.Contains(err.Error(), "ID の形") {
 			t.Errorf("Get(%q) = %v", bad, err)
 		}
+	}
+	if n := s.Count(http.MethodGet, "/wiki/api/v2/spaces/*"); n != 1 {
+		t.Errorf("スペースのキーを %d 回読んだ, want 1（覚えておく）", n)
+	}
+}
+
+// 消えた v1 の content 系（本物で 410）を、どのメソッドも使わない。
+func TestNoRemovedV1(t *testing.T) {
+	c, s := newClient(t)
+	ctx := context.Background()
+	root := s.AddPage("", "ルート", "")
+	f := s.AddFolder(root, "フォルダ")
+	s.AddAttachment(root, "a.png", []byte("a"), "")
+
+	steps := []struct {
+		name string
+		run  func() error
+	}{
+		{"Get(ページ)", func() error { _, err := c.Get(ctx, root); return err }},
+		{"Get(フォルダ)", func() error { _, err := c.Get(ctx, f); return err }},
+		{"CreatePage", func() error { _, err := c.CreatePage(ctx, fakeconfluence.SpaceID, f, "新", "<p/>"); return err }},
+		{"UpdatePage", func() error { _, err := c.UpdatePage(ctx, root, "ルート", 2, "m", "<p/>"); return err }},
+		{"CreateFolder", func() error { _, err := c.CreateFolder(ctx, fakeconfluence.SpaceID, root, "新"); return err }},
+		{"Children", func() error { _, err := c.Children(ctx, KindPage, root); return err }},
+		{"Attachments と DeleteAttachment", func() error {
+			atts, err := c.Attachments(ctx, root)
+			if err != nil {
+				return err
+			}
+			return c.DeleteAttachment(ctx, atts[0].ID)
+		}},
+	}
+	for _, st := range steps {
+		t.Run(st.name, func(t *testing.T) {
+			s.ResetRequests()
+			if err := st.run(); err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range s.Requests() {
+				if strings.HasPrefix(r.Path, "/wiki/rest/api/") {
+					t.Errorf("v1 を使った: %s %s", r.Method, r.Path)
+				}
+			}
+		})
 	}
 }
 
@@ -57,14 +105,17 @@ func TestCreateAndUpdate(t *testing.T) {
 	root := s.AddPage("", "ルート", "")
 	f := s.AddFolder(root, "フォルダ")
 
-	p, err := c.CreatePage(ctx, fakeconfluence.SpaceKey, f, "新しい", "<p>1</p>", "atc で作成")
+	p, err := c.CreatePage(ctx, fakeconfluence.SpaceID, f, "新しい", "<p>1</p>")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Get(p.ID); got.ParentID != f || got.Body != "<p>1</p>" || got.Version != 1 || got.Message != "atc で作成" {
-		t.Errorf("作ったページ = %+v", got)
+	if got, _ := s.Get(p.ID); got.ParentID != f || got.Body != "<p>1</p>" || got.Version != 1 || got.Message != "" {
+		t.Errorf("作ったページ = %+v（版のメッセージは送らない）", got)
 	}
-	if _, err := c.CreatePage(ctx, fakeconfluence.SpaceKey, root, "新しい", "", ""); err == nil || !strings.Contains(err.Error(), "同じタイトル「新しい」のページ") || !atlassian.IsStatus(err, 400) {
+	if p.Kind != KindPage || p.SpaceID != fakeconfluence.SpaceID || p.Version != 1 {
+		t.Errorf("CreatePage の戻り = %+v", p)
+	}
+	if _, err := c.CreatePage(ctx, fakeconfluence.SpaceID, root, "新しい", ""); err == nil || !strings.Contains(err.Error(), "同じタイトル「新しい」のページ") || !atlassian.IsStatus(err, 400) {
 		t.Errorf("同じタイトル = %v", err)
 	}
 
@@ -93,12 +144,6 @@ func TestCreateAndUpdate(t *testing.T) {
 	}
 	if _, err := c.CreateFolder(ctx, fakeconfluence.SpaceID, root, "新しい"); err != nil {
 		t.Errorf("ページと同じタイトルのフォルダ = %v", err)
-	}
-	if err := c.RenameFolder(ctx, f, "名前を変えた", 2); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := s.Get(f); got.Title != "名前を変えた" || got.Version != 2 {
-		t.Errorf("名前を変えたフォルダ = %+v", got)
 	}
 }
 

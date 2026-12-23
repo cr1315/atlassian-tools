@@ -121,7 +121,7 @@ func Push(ctx context.Context, c *api.Client, dir string, t Target, o PushOption
 		if parent.Kind != api.KindPage && parent.Kind != api.KindFolder {
 			return "", fmt.Errorf("%s（%s）の下にはページを作れません", t.ID, parent.Kind)
 		}
-		p, err := c.CreatePage(ctx, parent.SpaceKey, parent.ID, o.Title, body, msg)
+		p, err := c.CreatePage(ctx, parent.SpaceID, parent.ID, o.Title, body) // 作るときは版のメッセージを送れない（v2）
 		if err != nil {
 			return "", err
 		}
@@ -240,8 +240,9 @@ func Pull(ctx context.Context, c *api.Client, p *api.Content, dir string, childr
 }
 
 // PushFolder はフォルダ（Confluence のフォルダ）を t に書き込み、フォルダの ID を返す。
-// 書くのはタイトルだけ（本文・図はない）。更新では、タイトルが今と違うときだけ名前を変える（版 + 1）。
-func PushFolder(ctx context.Context, c *api.Client, t Target, title string) (string, error) {
+// 書くのはタイトルだけ（本文・図はない）。更新では何も送らない。タイトルが今と違えば、log に警告を出す
+// （Confluence の API には、フォルダの名前を変える方法がない）。log が nil なら出さない。
+func PushFolder(ctx context.Context, c *api.Client, t Target, title string, log io.Writer) (string, error) {
 	switch t.Mode {
 	case Update:
 		cur, err := c.Get(ctx, t.ID)
@@ -251,10 +252,8 @@ func PushFolder(ctx context.Context, c *api.Client, t Target, title string) (str
 		if cur.Kind != api.KindFolder {
 			return "", fmt.Errorf("%s はフォルダではありません（%s）。フォルダのアーカイブは入れられません", t.ID, cur.Kind)
 		}
-		if title != "" && title != cur.Title {
-			if err := c.RenameFolder(ctx, cur.ID, title, cur.Version+1); err != nil {
-				return "", err
-			}
+		if title != "" && title != cur.Title && log != nil {
+			fmt.Fprintf(log, "警告：フォルダ %s のタイトルは「%s」のままです。「%s」にするには、Confluence の画面で変えてください（Confluence の API には、フォルダの名前を変える方法がありません）\n", cur.ID, cur.Title, title)
 		}
 		return cur.ID, nil
 	case Create:

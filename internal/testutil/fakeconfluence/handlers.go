@@ -38,26 +38,24 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 
 	seg := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	switch {
-	case match(seg, "wiki", "rest", "api", "content") && r.Method == http.MethodPost:
-		s.v1Create(w, r)
-	case match(seg, "wiki", "rest", "api", "content", "*") && r.Method == http.MethodGet:
-		s.v1Get(w, r, seg[4])
-	case match(seg, "wiki", "rest", "api", "content", "*") && r.Method == http.MethodPut:
-		s.v1Update(w, r, seg[4])
-	case match(seg, "wiki", "rest", "api", "content", "*") && r.Method == http.MethodDelete:
-		s.v1Delete(w, seg[4])
-	case match(seg, "wiki", "rest", "api", "content", "*", "child", "page") && r.Method == http.MethodGet:
-		s.v1ChildPages(w, r, seg[4])
-	case match(seg, "wiki", "rest", "api", "content", "*", "child", "attachment") && r.Method == http.MethodGet:
-		s.v1Attachments(w, r, seg[4])
+	case v1Gone(seg, r.Method):
+		v1Error(w, http.StatusGone, GoneMessage)
+
+	// ---- v1：残っているもの（v2 に代わりがない）----
 	case match(seg, "wiki", "rest", "api", "content", "*", "child", "attachment") && r.Method == http.MethodPut:
 		req.Body = s.v1Upload(w, r, seg[4])
 	case match(seg, "wiki", "rest", "api", "content", "*", "child", "attachment", "*", "download") && r.Method == http.MethodGet:
 		s.v1Download(w, r, seg[4], seg[7])
 	case match(seg, "media", "*") && r.Method == http.MethodGet:
 		s.media(w, seg[1])
+
+	// ---- v2 ----
+	case match(seg, "wiki", "api", "v2", "pages") && r.Method == http.MethodPost:
+		s.v2CreatePage(w, r)
 	case match(seg, "wiki", "api", "v2", "pages", "*") && r.Method == http.MethodGet:
 		s.v2Get(w, r, "page", seg[4])
+	case match(seg, "wiki", "api", "v2", "pages", "*") && r.Method == http.MethodPut:
+		s.v2UpdatePage(w, r, seg[4])
 	case match(seg, "wiki", "api", "v2", "folders", "*") && r.Method == http.MethodGet:
 		s.v2Get(w, r, "folder", seg[4])
 	case match(seg, "wiki", "api", "v2", "folders") && r.Method == http.MethodPost:
@@ -66,11 +64,36 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.v2Children(w, r, "page", seg[4])
 	case match(seg, "wiki", "api", "v2", "folders", "*", "direct-children") && r.Method == http.MethodGet:
 		s.v2Children(w, r, "folder", seg[4])
+	case match(seg, "wiki", "api", "v2", "pages", "*", "attachments") && r.Method == http.MethodGet:
+		s.v2Attachments(w, r, seg[4])
+	case match(seg, "wiki", "api", "v2", "attachments", "*") && r.Method == http.MethodDelete:
+		s.v2DeleteAttachment(w, seg[4])
+	case match(seg, "wiki", "api", "v2", "content", "convert-ids-to-types") && r.Method == http.MethodPost:
+		s.v2ConvertIDs(w, r)
+	case match(seg, "wiki", "api", "v2", "spaces", "*") && r.Method == http.MethodGet:
+		s.v2Space(w, seg[4])
 	default:
 		s.t.Errorf("fakeconfluence: 持っていない要求です: %s %s", r.Method, r.URL.RequestURI())
 		v1Error(w, http.StatusNotImplemented, "fakeconfluence: not implemented")
 	}
 	s.reqs = append(s.reqs, req)
+}
+
+// GoneMessage は、消えた v1 の API に本物が返す message（2026-12-23 に確かめた）。
+const GoneMessage = "com.atlassian.confluence.api.service.exceptions.pagesmodes.GoneException: This deprecated endpoint has been removed."
+
+// v1Gone は、本物で 410 になった v1 の API か。
+func v1Gone(seg []string, method string) bool {
+	switch {
+	case match(seg, "wiki", "rest", "api", "content"):
+		return method == http.MethodPost
+	case match(seg, "wiki", "rest", "api", "content", "*"):
+		return method == http.MethodGet || method == http.MethodPut || method == http.MethodDelete
+	case match(seg, "wiki", "rest", "api", "content", "*", "child", "page"),
+		match(seg, "wiki", "rest", "api", "content", "*", "child", "attachment"):
+		return method == http.MethodGet
+	}
+	return false
 }
 
 func (s *Server) record(req Request) {
@@ -110,6 +133,9 @@ func v2Error(w http.ResponseWriter, status int, code, title string) {
 	writeJSON(w, status, map[string]any{"errors": []map[string]any{{"status": status, "code": code, "title": title, "detail": nil}}})
 }
 
+// 本物の v1 の文言（v2 での文言は本物でまだ確かめていない）。
+const pageTitleClash = "A page with this title already exists: A page already exists with the same TITLE in this space"
+
 func (s *Server) base() string { return s.URL + "/wiki" }
 
 func (s *Server) webui(c *Content) string {
@@ -119,272 +145,104 @@ func (s *Server) webui(c *Content) string {
 	return "/spaces/" + SpaceKey + "/pages/" + c.ID
 }
 
-// v1Content は v1 の content の形。expand にあるものだけを入れる（本物と同じ）。
-func (s *Server) v1Content(c *Content, expand string) map[string]any {
-	ex := map[string]bool{}
-	for _, e := range strings.Split(expand, ",") {
-		ex[strings.TrimSpace(e)] = true
-	}
-	m := map[string]any{
-		"id": c.ID, "type": c.Type, "status": "current", "title": c.Title,
-		"_links": map[string]any{"webui": s.webui(c), "base": s.base(), "context": "/wiki", "self": s.base() + "/rest/api/content/" + c.ID},
-	}
-	if ex["space"] {
-		id, _ := strconv.Atoi(SpaceID)
-		m["space"] = map[string]any{"id": id, "key": SpaceKey, "name": "テストのスペース", "type": "global"}
-	}
-	if ex["version"] {
-		m["version"] = map[string]any{"number": c.Version, "message": c.Message, "minorEdit": false}
-	}
-	if ex["body.storage"] && c.Type == "page" {
-		m["body"] = map[string]any{"storage": map[string]any{"value": c.Body, "representation": "storage"}}
-	}
-	if ex["ancestors"] {
-		var anc []map[string]any
-		for p := s.contents[c.ParentID]; p != nil; p = s.contents[p.ParentID] {
-			anc = append([]map[string]any{{"id": p.ID, "type": p.Type, "title": p.Title}}, anc...)
-		}
-		m["ancestors"] = anc
-	}
-	return m
+// downloadPath は添付の取得先（/wiki からの相対）。v2 の downloadLink も、v1 の _links.download と同じ形（本物と同じ）。
+func downloadPath(a *Attachment) string {
+	return "/rest/api/content/" + a.PageID + "/child/attachment/" + a.ID + "/download"
 }
 
-func (s *Server) v1Attachment(a *Attachment, expand string) map[string]any {
-	m := map[string]any{
+func (s *Server) v1Attachment(a *Attachment) map[string]any {
+	return map[string]any{
 		"id": a.ID, "type": "attachment", "status": "current", "title": a.Title,
-		"extensions": map[string]any{"mediaType": a.MediaType, "fileSize": len(a.Data), "comment": a.Comment},
-		"_links": map[string]any{
-			"download": "/rest/api/content/" + a.PageID + "/child/attachment/" + a.ID + "/download",
-			"webui":    "/pages/viewpageattachments.action?pageId=" + a.PageID,
-		},
+		"metadata": map[string]any{"mediaType": a.MediaType, "comment": a.Comment},
+		"version":  map[string]any{"number": a.Version},
+		"_links":   map[string]any{"download": downloadPath(a), "webui": "/pages/viewpageattachments.action?pageId=" + a.PageID},
 	}
-	if strings.Contains(expand, "metadata") {
-		m["metadata"] = map[string]any{"mediaType": a.MediaType, "comment": a.Comment}
-	}
-	if strings.Contains(expand, "version") {
-		m["version"] = map[string]any{"number": a.Version}
-	}
-	return m
 }
 
-func (s *Server) v2Content(c *Content) map[string]any {
+func (s *Server) v2Content(c *Content, withBody bool) map[string]any {
 	m := map[string]any{
-		"id": c.ID, "type": c.Type, "status": "current", "title": c.Title, "spaceId": SpaceID,
+		"id": c.ID, "status": "current", "title": c.Title, "spaceId": SpaceID,
 		"position": c.Position, "version": map[string]any{"number": c.Version, "message": c.Message},
 		"_links": map[string]any{"webui": s.webui(c), "base": s.base()},
+	}
+	if c.Type == "folder" {
+		m["type"] = "folder" // 本物も、フォルダには type があり、ページにはない
 	}
 	if p := s.contents[c.ParentID]; p != nil {
 		m["parentId"], m["parentType"] = p.ID, p.Type
 	}
+	if withBody {
+		m["body"] = map[string]any{"storage": map[string]any{"value": c.Body, "representation": "storage"}}
+	}
 	return m
 }
 
-// v1List は v1 の一覧（start・limit）。limit は pageSize までに切る。next は base からの相対。
-func v1List(r *http.Request, base string, results []any) map[string]any {
+// v2List は v2 の一覧。カーソルは、ここでは位置の数字。limit は pageSize までに切る。next はホストからの相対（本物と同じ）。
+func (s *Server) v2List(r *http.Request, all []any) map[string]any {
 	q := r.URL.Query()
-	start, _ := strconv.Atoi(q.Get("start"))
+	start, _ := strconv.Atoi(q.Get("cursor"))
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	if limit <= 0 || limit > pageSize {
 		limit = pageSize
 	}
-	end := min(start+limit, len(results))
+	end := min(start+limit, len(all))
 	start = min(start, end)
-	links := map[string]any{"base": base, "context": "/wiki"}
-	if end < len(results) {
-		q.Set("start", strconv.Itoa(end))
-		q.Set("limit", strconv.Itoa(limit))
-		q.Set("next", "true")
-		links["next"] = strings.TrimPrefix(r.URL.Path, "/wiki") + "?" + q.Encode()
+	links := map[string]any{"base": s.base()}
+	if end < len(all) {
+		q.Set("cursor", strconv.Itoa(end))
+		links["next"] = r.URL.Path + "?" + q.Encode()
 	}
-	return map[string]any{"results": results[start:end], "start": start, "limit": limit, "size": end - start, "_links": links}
-}
-
-// ---- v1 ----
-
-type v1Body struct {
-	Type  string `json:"type"`
-	Title string `json:"title"`
-	Space *struct {
-		Key string `json:"key"`
-	} `json:"space"`
-	Ancestors []struct {
-		ID string `json:"id"`
-	} `json:"ancestors"`
-	Version *struct {
-		Number  int    `json:"number"`
-		Message string `json:"message"`
-	} `json:"version"`
-	Body *struct {
-		Storage *struct {
-			Value          string `json:"value"`
-			Representation string `json:"representation"`
-		} `json:"storage"`
-	} `json:"body"`
-}
-
-func (b *v1Body) storage() (string, bool) {
-	if b.Body == nil || b.Body.Storage == nil {
-		return "", false
+	results := all[start:end]
+	if results == nil {
+		results = []any{}
 	}
-	return b.Body.Storage.Value, true
+	return map[string]any{"results": results, "_links": links}
 }
 
-func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
-		v1Error(w, http.StatusBadRequest, "fakeconfluence: JSON を読めません: "+err.Error())
+// decodeV2 は v2 の本文を読む。本物の資料にない項目（作るときの version など）を送ってきたら、テストを落とす。
+func (s *Server) decodeV2(w http.ResponseWriter, r *http.Request, v any) bool {
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		s.t.Errorf("fakeconfluence: %s %s の本文を読めません: %v", r.Method, r.URL.Path, err)
+		v2Error(w, http.StatusBadRequest, "INVALID_REQUEST_BODY", err.Error())
 		return false
 	}
 	return true
 }
 
-func (s *Server) v1Get(w http.ResponseWriter, r *http.Request, id string) {
-	c := s.contents[id]
-	if c == nil {
-		v1Error(w, http.StatusNotFound, "No content found with id: ContentId{id="+id+"}")
-		return
-	}
-	writeJSON(w, http.StatusOK, s.v1Content(c, r.URL.Query().Get("expand")))
+type v2PageBody struct {
+	ID       string `json:"id"`
+	SpaceID  string `json:"spaceId"`
+	Status   string `json:"status"`
+	Title    string `json:"title"`
+	ParentID string `json:"parentId"`
+	Body     *struct {
+		Representation string `json:"representation"`
+		Value          string `json:"value"`
+	} `json:"body"`
+	Version *struct {
+		Number  int    `json:"number"`
+		Message string `json:"message"`
+	} `json:"version"`
 }
 
-func (s *Server) v1Create(w http.ResponseWriter, r *http.Request) {
-	var b v1Body
-	if !decode(w, r, &b) {
-		return
-	}
-	if b.Type != "page" {
-		s.t.Errorf("fakeconfluence: v1 で page 以外を作ろうとした: %q（フォルダは v2 で作る）", b.Type)
-		v1Error(w, http.StatusBadRequest, "fakeconfluence: v1 で作れるのは page だけ")
-		return
-	}
-	if b.Space == nil || b.Space.Key != SpaceKey {
-		v1Error(w, http.StatusBadRequest, "Could not create content with type page: space not found")
-		return
-	}
-	parent := ""
-	if len(b.Ancestors) > 0 {
-		p := s.contents[b.Ancestors[0].ID]
-		if p == nil || (p.Type != "page" && p.Type != "folder") {
-			v1Error(w, http.StatusBadRequest, "Could not find parent with id "+b.Ancestors[0].ID)
-			return
-		}
-		parent = p.ID
-	}
-	body, ok := b.storage()
-	if !ok {
-		v1Error(w, http.StatusBadRequest, "fakeconfluence: body.storage がない")
-		return
-	}
-	if strings.TrimSpace(b.Title) == "" {
-		v1Error(w, http.StatusBadRequest, "Title cannot be empty")
-		return
-	}
-	if s.sameTitle("page", b.Title, "") {
-		v1Error(w, http.StatusBadRequest, "com.atlassian.confluence.api.service.exceptions.api.BadRequestException: A page with this title already exists: A page already exists with the same TITLE in this space")
-		return
-	}
-	id := s.newID()
-	s.lastPos++
-	c := &Content{ID: id, Type: "page", Title: b.Title, ParentID: parent, Version: 1, Body: body, Position: s.lastPos}
-	if b.Version != nil {
-		c.Message = b.Version.Message
-	}
-	s.contents[id] = c
-	writeJSON(w, http.StatusOK, s.v1Content(c, "space,version,body.storage,ancestors"))
-}
-
-func (s *Server) v1Update(w http.ResponseWriter, r *http.Request, id string) {
-	c := s.contents[id]
-	if c == nil {
-		v1Error(w, http.StatusNotFound, "No content found with id: ContentId{id="+id+"}")
-		return
-	}
-	var b v1Body
-	if !decode(w, r, &b) {
-		return
-	}
-	if b.Type != c.Type {
-		v1Error(w, http.StatusBadRequest, fmt.Sprintf("fakeconfluence: type が違う（%q、今は %q）", b.Type, c.Type))
-		return
-	}
-	if len(b.Ancestors) > 0 {
-		s.t.Errorf("fakeconfluence: PUT に ancestors がある（ページを動かすことは扱わない）: %s", id)
-	}
-	if b.Version == nil || b.Version.Number != c.Version+1 {
-		v1Error(w, http.StatusConflict, fmt.Sprintf("com.atlassian.confluence.api.service.exceptions.ecosystem.ConflictException: Version must be incremented on update. Current version is: %d", c.Version))
-		return
-	}
-	body, hasBody := b.storage()
-	switch c.Type {
-	case "page":
-		if !hasBody {
-			v1Error(w, http.StatusBadRequest, "fakeconfluence: ページの PUT に body.storage がない")
-			return
-		}
-		if s.sameTitle("page", b.Title, c.ID) {
-			v1Error(w, http.StatusBadRequest, "com.atlassian.confluence.api.service.exceptions.api.BadRequestException: A page with this title already exists: A page already exists with the same TITLE in this space")
-			return
-		}
-	case "folder":
-		if b.Body != nil {
-			s.t.Errorf("fakeconfluence: フォルダの PUT に本文がある: %s", id)
-			v1Error(w, http.StatusBadRequest, "fakeconfluence: フォルダに本文はない")
-			return
-		}
-		// 本物は、フォルダの名前の変更では重複を止めない
+// check は、作る・更新するときに共通の決まり。通らなければ 400 を書いて false。
+func (b *v2PageBody) check(w http.ResponseWriter) bool {
+	switch {
+	case b.Status != "current":
+		v2Error(w, http.StatusBadRequest, "INVALID_REQUEST_PARAMETER", "status: fakeconfluence は current だけを扱う")
+	case strings.TrimSpace(b.Title) == "":
+		v2Error(w, http.StatusBadRequest, "INVALID_REQUEST_PARAMETER", "title: Title cannot be empty")
+	case b.Body == nil || b.Body.Representation != "storage":
+		v2Error(w, http.StatusBadRequest, "INVALID_REQUEST_PARAMETER", "body: fakeconfluence は storage だけを扱う")
 	default:
-		v1Error(w, http.StatusBadRequest, "fakeconfluence: "+c.Type+" は変えられない")
-		return
+		return true
 	}
-	if strings.TrimSpace(b.Title) == "" {
-		v1Error(w, http.StatusBadRequest, "Title cannot be empty")
-		return
-	}
-	c.Title, c.Version, c.Message = b.Title, b.Version.Number, b.Version.Message
-	if hasBody {
-		c.Body = body
-	}
-	writeJSON(w, http.StatusOK, s.v1Content(c, "space,version,body.storage,ancestors"))
+	return false
 }
 
-func (s *Server) v1Delete(w http.ResponseWriter, id string) {
-	if a := s.atts[id]; a != nil {
-		delete(s.atts, id)
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	if s.contents[id] != nil {
-		s.t.Errorf("fakeconfluence: 添付ではないものを消そうとした: %s（ページの消去は扱わない）", id)
-		v1Error(w, http.StatusBadRequest, "fakeconfluence: 消せるのは添付だけ")
-		return
-	}
-	v1Error(w, http.StatusNotFound, "No content found with id: ContentId{id="+id+"}")
-}
-
-func (s *Server) v1ChildPages(w http.ResponseWriter, r *http.Request, id string) {
-	if s.contents[id] == nil {
-		v1Error(w, http.StatusNotFound, "No content found with id: ContentId{id="+id+"}")
-		return
-	}
-	var results []any
-	for _, c := range s.children(id) {
-		if c.Type == "page" { // 本物と同じく、フォルダは出さない
-			results = append(results, s.v1Content(c, r.URL.Query().Get("expand")))
-		}
-	}
-	writeJSON(w, http.StatusOK, v1List(r, s.base(), results))
-}
-
-func (s *Server) v1Attachments(w http.ResponseWriter, r *http.Request, pageID string) {
-	if c := s.contents[pageID]; c == nil || c.Type != "page" {
-		v1Error(w, http.StatusNotFound, "No content found with id: ContentId{id="+pageID+"}")
-		return
-	}
-	var results []any
-	for _, a := range s.attachments(pageID) {
-		results = append(results, s.v1Attachment(a, r.URL.Query().Get("expand")))
-	}
-	writeJSON(w, http.StatusOK, v1List(r, s.base(), results))
-}
+// ---- v1 ----
 
 // v1Upload は添付を上げる（同じ名前があれば新しい版）。記録に残す文字列を返す。
 func (s *Server) v1Upload(w http.ResponseWriter, r *http.Request, pageID string) string {
@@ -402,7 +260,8 @@ func (s *Server) v1Upload(w http.ResponseWriter, r *http.Request, pageID string)
 	}
 	files := r.MultipartForm.File["file"]
 	if len(files) == 0 {
-		v1Error(w, http.StatusBadRequest, "fakeconfluence: file がない")
+		// 本物は 500（2026-12-23 に確かめた）
+		v1Error(w, http.StatusInternalServerError, "org.springframework.web.multipart.support.MissingServletRequestPartException: Required request part 'file' is not present")
 		return ""
 	}
 	comment := ""
@@ -432,7 +291,7 @@ func (s *Server) v1Upload(w http.ResponseWriter, r *http.Request, pageID string)
 		}
 		a.Data, a.Comment = data, comment
 		a.Version++
-		results = append(results, s.v1Attachment(a, "metadata,version"))
+		results = append(results, s.v1Attachment(a))
 		names = append(names, fh.Filename)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": results, "size": len(results), "_links": map[string]any{"base": s.base(), "context": "/wiki"}})
@@ -461,13 +320,85 @@ func (s *Server) media(w http.ResponseWriter, attID string) {
 
 // ---- v2 ----
 
+// v2Get は pages/{id} か folders/{id}。ページは body-format=storage のときだけ本文を返す。
+// フォルダに body-format を付けると 404、種類の取り違えも 404（本物と同じ）。
 func (s *Server) v2Get(w http.ResponseWriter, r *http.Request, typ, id string) {
 	c := s.contents[id]
-	if c == nil || c.Type != typ || (typ == "folder" && r.URL.Query().Has("body-format")) {
+	bodyFormat := r.URL.Query().Get("body-format")
+	if c == nil || c.Type != typ || (typ == "folder" && bodyFormat != "") {
 		v2Error(w, http.StatusNotFound, "NOT_FOUND", "Not Found")
 		return
 	}
-	writeJSON(w, http.StatusOK, s.v2Content(c))
+	writeJSON(w, http.StatusOK, s.v2Content(c, bodyFormat == "storage"))
+}
+
+func (s *Server) v2CreatePage(w http.ResponseWriter, r *http.Request) {
+	var b v2PageBody
+	if !s.decodeV2(w, r, &b) {
+		return
+	}
+	if b.ID != "" || b.Version != nil {
+		s.t.Errorf("fakeconfluence: POST pages に id か version がある（本物の資料にない項目）: %+v", b)
+		v2Error(w, http.StatusBadRequest, "INVALID_REQUEST_BODY", "fakeconfluence: id・version は送らない")
+		return
+	}
+	if b.SpaceID != SpaceID {
+		v2Error(w, http.StatusBadRequest, "INVALID_REQUEST_PARAMETER", "spaceId: space not found")
+		return
+	}
+	p := s.contents[b.ParentID]
+	if p == nil || (p.Type != "page" && p.Type != "folder") {
+		v2Error(w, http.StatusBadRequest, "INVALID_REQUEST_PARAMETER", "parentId: parent not found")
+		return
+	}
+	if !b.check(w) {
+		return
+	}
+	if s.sameTitle("page", b.Title, "") {
+		v2Error(w, http.StatusBadRequest, "BAD_REQUEST", pageTitleClash)
+		return
+	}
+	id := s.newID()
+	s.lastPos++
+	c := &Content{ID: id, Type: "page", Title: b.Title, ParentID: p.ID, Version: 1, Body: b.Body.Value, Position: s.lastPos}
+	s.contents[id] = c
+	writeJSON(w, http.StatusOK, s.v2Content(c, true))
+}
+
+func (s *Server) v2UpdatePage(w http.ResponseWriter, r *http.Request, id string) {
+	c := s.contents[id]
+	if c == nil || c.Type != "page" {
+		v2Error(w, http.StatusNotFound, "NOT_FOUND", "Cannot find a page with id ["+id+"]")
+		return
+	}
+	var b v2PageBody
+	if !s.decodeV2(w, r, &b) {
+		return
+	}
+	if b.ID != id {
+		v2Error(w, http.StatusBadRequest, "INVALID_REQUEST_PARAMETER", "id: must match the path")
+		return
+	}
+	if b.ParentID != "" || b.SpaceID != "" {
+		s.t.Errorf("fakeconfluence: PUT pages に parentId か spaceId がある（ページを動かすことは扱わない）: %s", id)
+	}
+	if !b.check(w) {
+		return
+	}
+	if b.Version == nil || b.Version.Number != c.Version+1 {
+		n := 0
+		if b.Version != nil {
+			n = b.Version.Number
+		}
+		v2Error(w, http.StatusConflict, "CONFLICT", fmt.Sprintf("Version must be incremented when updating a page. Current Version: [%d]. Provided version: [%d]", c.Version, n))
+		return
+	}
+	if s.sameTitle("page", b.Title, c.ID) {
+		v2Error(w, http.StatusBadRequest, "BAD_REQUEST", pageTitleClash)
+		return
+	}
+	c.Title, c.Body, c.Version, c.Message = b.Title, b.Body.Value, b.Version.Number, b.Version.Message
+	writeJSON(w, http.StatusOK, s.v2Content(c, true))
 }
 
 func (s *Server) v2CreateFolder(w http.ResponseWriter, r *http.Request) {
@@ -476,8 +407,7 @@ func (s *Server) v2CreateFolder(w http.ResponseWriter, r *http.Request) {
 		ParentID string `json:"parentId"`
 		Title    string `json:"title"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
-		v2Error(w, http.StatusBadRequest, "INVALID_REQUEST_BODY", err.Error())
+	if !s.decodeV2(w, r, &b) {
 		return
 	}
 	if b.SpaceID != SpaceID {
@@ -505,33 +435,74 @@ func (s *Server) v2CreateFolder(w http.ResponseWriter, r *http.Request) {
 	s.lastPos++
 	c := &Content{ID: id, Type: "folder", Title: b.Title, ParentID: parent, Version: 1, Position: s.lastPos}
 	s.contents[id] = c
-	writeJSON(w, http.StatusOK, s.v2Content(c))
+	writeJSON(w, http.StatusOK, s.v2Content(c, false))
 }
 
-// v2Children は direct-children。カーソルは、ここでは位置の数字。next はホストからの相対（本物と同じ）。
+// v2Children は direct-children。
 func (s *Server) v2Children(w http.ResponseWriter, r *http.Request, typ, id string) {
 	c := s.contents[id]
 	if c == nil || c.Type != typ {
 		v2Error(w, http.StatusNotFound, "NOT_FOUND", "Not Found")
 		return
 	}
-	q := r.URL.Query()
-	start, _ := strconv.Atoi(q.Get("cursor"))
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	if limit <= 0 || limit > pageSize {
-		limit = pageSize
+	var all []any
+	for _, k := range s.children(id) {
+		all = append(all, map[string]any{"id": k.ID, "status": "current", "title": k.Title, "type": k.Type, "childPosition": k.Position})
 	}
-	kids := s.children(id)
-	end := min(start+limit, len(kids))
-	start = min(start, end)
-	results := []any{}
-	for _, k := range kids[start:end] {
-		results = append(results, map[string]any{"id": k.ID, "status": "current", "title": k.Title, "type": k.Type, "childPosition": k.Position})
+	writeJSON(w, http.StatusOK, s.v2List(r, all))
+}
+
+// v2Attachments は pages/{id}/attachments（名前の順）。
+func (s *Server) v2Attachments(w http.ResponseWriter, r *http.Request, pageID string) {
+	if c := s.contents[pageID]; c == nil || c.Type != "page" {
+		v2Error(w, http.StatusNotFound, "NOT_FOUND", "Cannot find a page with id ["+pageID+"]")
+		return
 	}
-	links := map[string]any{"base": s.base()}
-	if end < len(kids) {
-		q.Set("cursor", strconv.Itoa(end))
-		links["next"] = r.URL.Path + "?" + q.Encode()
+	var all []any
+	for _, a := range s.attachments(pageID) {
+		all = append(all, map[string]any{
+			"id": a.ID, "status": "current", "title": a.Title, "pageId": a.PageID,
+			"mediaType": a.MediaType, "comment": a.Comment, "fileSize": len(a.Data),
+			"version": map[string]any{"number": a.Version}, "downloadLink": downloadPath(a),
+			"_links": map[string]any{"download": downloadPath(a), "webui": "/pages/viewpageattachments.action?pageId=" + a.PageID},
+		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"results": results, "_links": links})
+	writeJSON(w, http.StatusOK, s.v2List(r, all))
+}
+
+func (s *Server) v2DeleteAttachment(w http.ResponseWriter, id string) {
+	if s.atts[id] == nil {
+		v2Error(w, http.StatusNotFound, "NOT_FOUND", "Can't find attachment with id: "+id)
+		return
+	}
+	delete(s.atts, id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// v2ConvertIDs は content/convert-ids-to-types。ない ID は results に入れない。
+func (s *Server) v2ConvertIDs(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		ContentIDs []any `json:"contentIds"`
+	}
+	if !s.decodeV2(w, r, &b) {
+		return
+	}
+	results := map[string]string{}
+	for _, v := range b.ContentIDs {
+		id := fmt.Sprint(v)
+		if c := s.contents[id]; c != nil {
+			results[id] = c.Type
+		} else if s.atts[id] != nil {
+			results[id] = "attachment"
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+}
+
+func (s *Server) v2Space(w http.ResponseWriter, id string) {
+	if id != SpaceID {
+		v2Error(w, http.StatusNotFound, "NOT_FOUND", "Not Found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": SpaceID, "key": SpaceKey, "name": "テストのスペース", "type": "global", "status": "current"})
 }

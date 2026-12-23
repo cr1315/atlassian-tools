@@ -76,7 +76,7 @@ func Import(ctx context.Context, c *api.Client, zipPath string, into Into, o Imp
 
 	var id string
 	if u.Kind == archive.KindFolder {
-		id, err = page.PushFolder(ctx, c, t, title)
+		id, err = page.PushFolder(ctx, c, t, title, log)
 	} else {
 		id, err = page.Push(ctx, c, u.Dir, t, page.PushOptions{Title: title, Message: o.Message, Prune: o.Prune, Log: log})
 	}

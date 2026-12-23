@@ -147,6 +147,19 @@ func (s *Server) AddAttachment(pageID, name string, data []byte, comment string)
 	return id
 }
 
+// SetTitle は id のタイトルを、版を変えずに替える。人が画面で名前を変えたことにするための関数
+// （フォルダの名前を変える API はない）。タイトルの重複は調べない。
+func (s *Server) SetTitle(id, title string) {
+	s.t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.contents[id]
+	if c == nil {
+		s.t.Fatalf("fakeconfluence: %s がない", id)
+	}
+	c.Title = title
+}
+
 // Fail は、method と path（URL のパス。末尾の * は前方一致）の要求に、status を返すようにする。
 // 消すときは ClearFailures。
 func (s *Server) Fail(method, path string, status int) {
@@ -208,15 +221,31 @@ func (s *Server) Count(method, path string) int {
 	return n
 }
 
-// Writes は、受けた要求のうち GET 以外のもの（書き込み）。
+// Writes は、受けた要求のうち、書き込み（GET と、読むだけの POST を除いたもの）。
 func (s *Server) Writes() []Request {
 	var out []Request
 	for _, r := range s.Requests() {
-		if r.Method != http.MethodGet {
+		if !isRead(r) {
 			out = append(out, r)
 		}
 	}
 	return out
+}
+
+// Creates は、書き込みのうち POST（ページ・フォルダを作ったもの）。
+func (s *Server) Creates() []Request {
+	var out []Request
+	for _, r := range s.Writes() {
+		if r.Method == http.MethodPost {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// isRead は、何も変えない要求か。convert-ids-to-types は POST だが、種類を読むだけ。
+func isRead(r Request) bool {
+	return r.Method == http.MethodGet || r.Method == http.MethodPost && r.Path == "/wiki/api/v2/content/convert-ids-to-types"
 }
 
 // Requests は受けた要求の写し。

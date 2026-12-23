@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/cr1315/atlassian-tools/internal/atlassian"
@@ -21,11 +20,12 @@ const (
 
 // Client は Confluence の REST API。
 type Client struct {
-	c *atlassian.Client
+	c         *atlassian.Client
+	spaceKeys map[string]string // spaceId → スペースのキー（GET spaces/{id} の結果を覚えておく）
 }
 
 // New は c で Confluence に要求を送る Client を作る。
-func New(c *atlassian.Client) *Client { return &Client{c: c} }
+func New(c *atlassian.Client) *Client { return &Client{c: c, spaceKeys: map[string]string{}} }
 
 // Site は要求を送るサイト（meta.json の site に書く）。
 func (c *Client) Site() atlassian.Site { return c.c.Site }
@@ -36,7 +36,7 @@ type Content struct {
 	ID       string
 	Title    string
 	SpaceKey string
-	SpaceID  string // v2 でフォルダを作るときに要る数値の ID
+	SpaceID  string // v2 でページ・フォルダを作るときに要る数値の ID
 	Version  int
 	Body     string
 }
@@ -48,16 +48,13 @@ type Child struct {
 	Title string
 }
 
-// ---- v1 の JSON ----
+// ---- v2 の JSON ----
 
-type v1Content struct {
-	ID    string `json:"id"`
-	Type  string `json:"type"`
-	Title string `json:"title"`
-	Space struct {
-		ID  int    `json:"id"`
-		Key string `json:"key"`
-	} `json:"space"`
+// v2Content は v2 の pages/{id}・folders/{id} の形（使うところだけ）。
+type v2Content struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	SpaceID string `json:"spaceId"`
 	Version struct {
 		Number int `json:"number"`
 	} `json:"version"`
@@ -68,20 +65,17 @@ type v1Content struct {
 	} `json:"body"`
 }
 
-func (v *v1Content) content() *Content {
-	c := &Content{Kind: Kind(v.Type), ID: v.ID, Title: v.Title, SpaceKey: v.Space.Key, Version: v.Version.Number}
-	if v.Space.ID != 0 {
-		c.SpaceID = strconv.Itoa(v.Space.ID)
-	}
-	if c.Kind == KindPage {
+func (v *v2Content) content(k Kind) *Content {
+	c := &Content{Kind: k, ID: v.ID, Title: v.Title, SpaceID: v.SpaceID, Version: v.Version.Number}
+	if k == KindPage {
 		c.Body = v.Body.Storage.Value
 	}
 	return c
 }
 
 type storage struct {
-	Value          string `json:"value"`
 	Representation string `json:"representation"`
+	Value          string `json:"value"`
 }
 
 type version struct {
@@ -91,80 +85,119 @@ type version struct {
 
 // ---- ページとフォルダ ----
 
-// Get はページかフォルダを読む（v1。本文・版・スペースも）。ない ID は 404 の HTTPError。
+// Get はページかフォルダを読む（本文・版・スペースも）。種類を先に convert-ids-to-types で調べる。
+// ページとフォルダ以外（ホワイトボードなど）は、Kind と ID だけを返す。
 func (c *Client) Get(ctx context.Context, id string) (*Content, error) {
 	if err := checkID(id); err != nil {
 		return nil, err
 	}
-	var v v1Content
-	if err := c.c.GetJSON(ctx, "/wiki/rest/api/content/"+id+"?expand=body.storage,version,space", &v); err != nil {
+	kind, err := c.kindOf(ctx, id)
+	if err != nil {
 		return nil, err
 	}
-	return v.content(), nil
+	var path string
+	switch kind {
+	case KindPage:
+		path = "/wiki/api/v2/pages/" + id + "?body-format=storage"
+	case KindFolder:
+		path = "/wiki/api/v2/folders/" + id
+	default:
+		return &Content{Kind: kind, ID: id}, nil
+	}
+	var v v2Content
+	if err := c.c.GetJSON(ctx, path, &v); err != nil {
+		return nil, err
+	}
+	out := v.content(kind)
+	if out.SpaceKey, err = c.spaceKey(ctx, out.SpaceID); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
-// CreatePage は parentID（ページかフォルダ）の下にページを作る（v1）。
-func (c *Client) CreatePage(ctx context.Context, spaceKey, parentID, title, body, message string) (*Content, error) {
+// kindOf は id の種類（page・folder・whiteboard など）。
+// 資料の enum に folder はないが、本物は folder を返す（2026-12-23 に確かめた）。
+func (c *Client) kindOf(ctx context.Context, id string) (Kind, error) {
+	var out struct {
+		Results map[string]string `json:"results"`
+	}
+	in := map[string][]string{"contentIds": {id}}
+	if err := c.c.DoJSON(ctx, http.MethodPost, "/wiki/api/v2/content/convert-ids-to-types", in, &out); err != nil {
+		return "", err
+	}
+	t := out.Results[id]
+	if t == "" {
+		return "", fmt.Errorf("%s が見つかりません（ない ID か、見る権限がありません）", id)
+	}
+	return Kind(t), nil
+}
+
+// spaceKey は数値の spaceId をスペースのキーにする（v2 のページ・フォルダは spaceId しか返さない）。
+func (c *Client) spaceKey(ctx context.Context, spaceID string) (string, error) {
+	if spaceID == "" {
+		return "", nil
+	}
+	if k, ok := c.spaceKeys[spaceID]; ok {
+		return k, nil
+	}
+	if err := checkID(spaceID); err != nil {
+		return "", err
+	}
+	var v struct {
+		Key string `json:"key"`
+	}
+	if err := c.c.GetJSON(ctx, "/wiki/api/v2/spaces/"+spaceID, &v); err != nil {
+		return "", err
+	}
+	c.spaceKeys[spaceID] = v.Key
+	return v.Key, nil
+}
+
+// CreatePage は parentID（ページかフォルダ）の下にページを作る（v2。spaceID は数値の ID）。
+// v2 の作成には版のメッセージを渡す欄がないので、メッセージは送らない。
+func (c *Client) CreatePage(ctx context.Context, spaceID, parentID, title, body string) (*Content, error) {
 	in := map[string]any{
-		"type":      "page",
-		"title":     title,
-		"space":     map[string]string{"key": spaceKey},
-		"ancestors": []map[string]string{{"id": parentID}},
-		"body":      map[string]any{"storage": storage{Value: body, Representation: "storage"}},
+		"spaceId":  spaceID,
+		"status":   "current",
+		"title":    title,
+		"parentId": parentID,
+		"body":     storage{Representation: "storage", Value: body},
 	}
-	if message != "" {
-		in["version"] = version{Number: 1, Message: message}
-	}
-	var v v1Content
-	if err := c.c.DoJSON(ctx, http.MethodPost, "/wiki/rest/api/content", in, &v); err != nil {
+	var v v2Content
+	if err := c.c.DoJSON(ctx, http.MethodPost, "/wiki/api/v2/pages", in, &v); err != nil {
 		return nil, titleClash(err, "ページ", title)
 	}
-	return v.content(), nil
+	return v.content(KindPage), nil
 }
 
-// UpdatePage はページのタイトルと本文を置き換える（v1）。newVersion は今の版 + 1。
+// UpdatePage はページのタイトルと本文を置き換える（v2）。newVersion は今の版 + 1。
 func (c *Client) UpdatePage(ctx context.Context, id, title string, newVersion int, message, body string) (*Content, error) {
 	if err := checkID(id); err != nil {
 		return nil, err
 	}
 	in := map[string]any{
-		"type":    "page",
+		"id":      id,
+		"status":  "current",
 		"title":   title,
+		"body":    storage{Representation: "storage", Value: body},
 		"version": version{Number: newVersion, Message: message},
-		"body":    map[string]any{"storage": storage{Value: body, Representation: "storage"}},
 	}
-	var v v1Content
-	if err := c.c.DoJSON(ctx, http.MethodPut, "/wiki/rest/api/content/"+id, in, &v); err != nil {
+	var v v2Content
+	if err := c.c.DoJSON(ctx, http.MethodPut, "/wiki/api/v2/pages/"+id, in, &v); err != nil {
 		return nil, titleClash(err, "ページ", title)
 	}
-	return v.content(), nil
+	return v.content(KindPage), nil
 }
 
 // CreateFolder は parentID（ページかフォルダ）の下にフォルダを作る（v2。spaceID は数値の ID）。
+// フォルダの名前を変える API はない（v1 の PUT は消え、v2 の資料にもない）。
 func (c *Client) CreateFolder(ctx context.Context, spaceID, parentID, title string) (*Content, error) {
 	in := map[string]string{"spaceId": spaceID, "parentId": parentID, "title": title}
-	var v struct {
-		ID      string `json:"id"`
-		Title   string `json:"title"`
-		SpaceID string `json:"spaceId"`
-		Version struct {
-			Number int `json:"number"`
-		} `json:"version"`
-	}
+	var v v2Content
 	if err := c.c.DoJSON(ctx, http.MethodPost, "/wiki/api/v2/folders", in, &v); err != nil {
 		return nil, titleClash(err, "フォルダ", title)
 	}
-	return &Content{Kind: KindFolder, ID: v.ID, Title: v.Title, SpaceID: v.SpaceID, Version: v.Version.Number}, nil
-}
-
-// RenameFolder はフォルダのタイトルを変える。v2 に更新の API がないので、v1 の PUT を使う
-// （changelog/20261201_initial_commit/10_requirement.md の 8 章）。newVersion は今の版 + 1。
-func (c *Client) RenameFolder(ctx context.Context, id, title string, newVersion int) error {
-	if err := checkID(id); err != nil {
-		return err
-	}
-	in := map[string]any{"type": "folder", "title": title, "version": version{Number: newVersion}}
-	return c.c.DoJSON(ctx, http.MethodPut, "/wiki/rest/api/content/"+id, in, nil)
+	return v.content(KindFolder), nil
 }
 
 // Children は直下の子を、Confluence での並び（画面の左のツリーと同じ）で返す（v2 の direct-children）。
@@ -207,7 +240,8 @@ func checkID(id string) error {
 }
 
 // titleClash は、タイトルの重複の 400 を、分かるメッセージにする。
-// 本物の文言：ページは「A page with this title already exists」、フォルダは「A folder exists with the same title」。
+// 本物の v1 の文言：ページは「A page with this title already exists」、フォルダは「A folder exists with the same title」。
+// v2 のページの文言は、本物でまだ確かめていない。
 func titleClash(err error, what, title string) error {
 	var he *atlassian.HTTPError
 	if errors.As(err, &he) && he.Status == http.StatusBadRequest &&
