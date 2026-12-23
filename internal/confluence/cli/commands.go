@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/pflag"
 
@@ -24,6 +25,7 @@ func newFlags(name string) *pflag.FlagSet {
 }
 
 // parse はオプションを読む。オプションは位置引数の前にも後ろにも書ける（pflag の既定）。
+// 位置引数は、いつも手元のパス（ページとフォルダは -u・-p で渡す）。
 func parse(fs *pflag.FlagSet, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -37,9 +39,10 @@ func parse(fs *pflag.FlagSet, args []string) error {
 func runImport(ctx context.Context, args []string, e *env) error {
 	fs := newFlags("import")
 	var url, parent, title, message, email string
-	var noPrune bool
+	var noPrune, recursive bool
 	fs.StringVarP(&url, "url", "u", "", "")
 	fs.StringVarP(&parent, "parent", "p", "", "")
+	fs.BoolVarP(&recursive, "recursive", "r", false, "")
 	fs.StringVarP(&title, "title", "t", "", "")
 	fs.StringVarP(&message, "message", "m", "", "")
 	fs.StringVarP(&email, "email", "e", "", "")
@@ -47,20 +50,15 @@ func runImport(ctx context.Context, args []string, e *env) error {
 	if err := parse(fs, args); err != nil {
 		return err
 	}
-	zips := fs.Args()
 
 	// 引数の組み合わせ（Confluence に問い合わせる前に）
 	switch {
-	case len(zips) == 0:
-		return usagef("取り込むアーカイブを指定してください")
+	case fs.NArg() == 0:
+		return usagef("取り込むアーカイブ（かフォルダ、パターン）を指定してください")
 	case url == "" && parent == "":
 		return usagef("-u（更新するページの URL）か -p（親の URL）のどちらかが要ります")
 	case url != "" && parent != "":
 		return usagef("-u と -p は一緒に使えません")
-	case url != "" && len(zips) > 1:
-		return usagef("-u はアーカイブが 1 つのときだけ使えます（%d 個あります）", len(zips))
-	case title != "" && len(zips) > 1:
-		return usagef("-t はアーカイブが 1 つのときだけ使えます（%d 個あります）", len(zips))
 	}
 	refStr := url
 	if refStr == "" {
@@ -70,8 +68,15 @@ func runImport(ctx context.Context, args []string, e *env) error {
 	if err != nil {
 		return usagef("%v", err)
 	}
-	if err := bulk.CheckArchives(zips); err != nil {
+	zips, err := bulk.CollectArchives(fs.Args())
+	if err != nil {
 		return usagef("%v", err)
+	}
+	switch {
+	case url != "" && len(zips) > 1:
+		return usagef("-u はアーカイブが 1 つのときだけ使えます（%d 個あります）", len(zips))
+	case title != "" && len(zips) > 1:
+		return usagef("-t はアーカイブが 1 つのときだけ使えます（%d 個あります）", len(zips))
 	}
 
 	c, err := connect(ref.Site, email, e)
@@ -90,7 +95,7 @@ func runImport(ctx context.Context, args []string, e *env) error {
 		into = bulk.Into{Kind: bulk.UnderParent, ID: target.ID, ParentKind: target.Kind}
 	}
 	for _, z := range zips {
-		if _, err := bulk.Import(ctx, c, z, into, bulk.ImportOptions{Title: title, Message: message, Prune: !noPrune, Log: e.stderr}); err != nil {
+		if _, err := bulk.Import(ctx, c, z, into, bulk.ImportOptions{Title: title, Message: message, Prune: !noPrune, Recursive: recursive, Log: e.stderr}); err != nil {
 			return err
 		}
 	}
@@ -99,35 +104,43 @@ func runImport(ctx context.Context, args []string, e *env) error {
 
 func runExport(ctx context.Context, args []string, e *env) error {
 	fs := newFlags("export")
-	var parent, outDir, email string
+	var url, parent, email string
 	var force, recursive bool
+	fs.StringVarP(&url, "url", "u", "", "")
 	fs.StringVarP(&parent, "parent", "p", "", "")
-	fs.StringVarP(&outDir, "output-dir", "o", ".", "")
-	fs.StringVarP(&email, "email", "e", "", "")
-	fs.BoolVarP(&force, "force", "f", false, "")
 	fs.BoolVarP(&recursive, "recursive", "r", false, "")
+	fs.BoolVarP(&force, "force", "f", false, "")
+	fs.StringVarP(&email, "email", "e", "", "")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
-	refs := fs.Args()
-	switch {
-	case parent != "" && len(refs) > 0:
-		return usagef("ページの URL と -p は一緒に使えません")
-	case parent == "" && len(refs) == 0:
-		return usagef("書き出すページ（フォルダ）の URL か、-p（親の URL）を指定してください")
-	case len(refs) > 1:
-		return usagef("書き出せるのは 1 つだけです（%d 個あります）。子をまとめて書き出すなら -p", len(refs))
+	outDir := "."
+	for _, a := range fs.Args() {
+		if looksLikeURL(a) {
+			return usagef("書き出すページ（フォルダ）は -u <URL> で指定してください（オプションでない引数は出力フォルダです）: %s", a)
+		}
 	}
-	refStr := parent
+	switch {
+	case fs.NArg() > 1:
+		return usagef("出力フォルダは 1 つだけです（%d 個あります）", fs.NArg())
+	case fs.NArg() == 1:
+		outDir = fs.Arg(0)
+	}
+	switch {
+	case url == "" && parent == "":
+		return usagef("-u（書き出すページの URL）か -p（親の URL）のどちらかが要ります")
+	case url != "" && parent != "":
+		return usagef("-u と -p は一緒に使えません")
+	case outDir == "":
+		return usagef("出力フォルダが空です")
+	}
+	refStr := url
 	if refStr == "" {
-		refStr = refs[0]
+		refStr = parent
 	}
 	ref, err := atlassian.ResolveRef(refStr)
 	if err != nil {
 		return usagef("%v", err)
-	}
-	if outDir == "" {
-		return usagef("-o が空です")
 	}
 
 	c, err := connect(ref.Site, email, e)
@@ -144,6 +157,13 @@ func runExport(ctx context.Context, args []string, e *env) error {
 	}
 	_, err = bulk.Export(ctx, c, ref.ID, outDir, o)
 	return err
+}
+
+// looksLikeURL は、0.1.1 までの書き方（atc export <URL>）で URL を位置引数に渡したものかを見る。
+// そのまま出力フォルダにすると、https: という名前のフォルダができてしまう。
+func looksLikeURL(s string) bool {
+	s = strings.ToLower(strings.Trim(strings.TrimSpace(s), `"`))
+	return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")
 }
 
 // connect は site の認証を決めて、Confluence の Client を作る。

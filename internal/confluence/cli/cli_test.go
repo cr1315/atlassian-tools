@@ -100,7 +100,10 @@ func TestCLIUsageErrors(t *testing.T) {
 		args    []string
 		wantErr string
 	}{
-		{"import：アーカイブがない", []string{"import", "-p", url}, "アーカイブを指定"},
+		{"import：アーカイブがない", []string{"import", "-p", url}, "取り込むアーカイブ"},
+		{"import：当たらないパターン", []string{"import", "-p", url, filepath.Join(dir, "*.folder.zip")}, "当たるアーカイブ"},
+		{"import：-u で、フォルダを広げると 2 つ", []string{"import", "-u", url, dir}, "-u はアーカイブが 1 つ"},
+		{"import：-u で、パターンを広げると 2 つ", []string{"import", "-u", url, filepath.Join(dir, "*.page.zip")}, "-u はアーカイブが 1 つ"},
 		{"import：-u も -p もない", []string{"import", zip}, "-u（更新するページの URL）か -p"},
 		{"import：-u と -p", []string{"import", zip, "-u", url, "-p", url}, "一緒に使えません"},
 		{"import：-u でアーカイブが 2 つ", []string{"import", zip, zip2, "-u", url}, "-u はアーカイブが 1 つ"},
@@ -109,10 +112,13 @@ func TestCLIUsageErrors(t *testing.T) {
 		{"import：ないアーカイブ", []string{"import", filepath.Join(dir, "none.page.zip"), "-p", url}, "開けません"},
 		{"import：ID だけ", []string{"import", zip, "-p", p}, "ID だけでは"},
 		{"import：短縮 URL", []string{"import", zip, "-u", h.s.Site() + "/wiki/x/AbC"}, "短縮 URL"},
-		{"import：知らないオプション", []string{"import", zip, "-p", url, "--recursive"}, "unknown flag"},
-		{"export：URL がない", []string{"export", "-r"}, "URL か、-p"},
-		{"export：URL と -p", []string{"export", url, "-p", url}, "一緒に使えません"},
-		{"export：URL が 2 つ", []string{"export", url, url}, "1 つだけ"},
+		{"import：フォルダを下までたどる -R はない", []string{"import", zip, "-p", url, "-R"}, "unknown shorthand flag"},
+		{"export：-u も -p もない", []string{"export", "-r"}, "-u（書き出すページの URL）か -p"},
+		{"export：-u と -p", []string{"export", "-u", url, "-p", url}, "一緒に使えません"},
+		{"export：0.1.1 までの書き方（URL が位置引数）", []string{"export", url, "-r"}, "-u <URL> で指定"},
+		{"export：-u があっても URL の位置引数は止める", []string{"export", "-u", url, url}, "-u <URL> で指定"},
+		{"export：出力フォルダが 2 つ", []string{"export", "-u", url, dir, dir}, "出力フォルダは 1 つだけ"},
+		{"export：0.1.1 までの -o", []string{"export", "-u", url, "-o", dir}, "unknown shorthand flag"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -136,7 +142,7 @@ func TestCLINoCredentials(t *testing.T) {
 	}
 	t.Setenv("NETRC", empty)
 	p := h.s.AddPage("", "ページ", "")
-	code, _, errOut := h.run("export", h.s.PageURL(p), "-o", t.TempDir())
+	code, _, errOut := h.run("export", "-u", h.s.PageURL(p), t.TempDir())
 	if code != ExitError || !strings.Contains(errOut, "端末でない") {
 		t.Errorf("= %d %q", code, errOut)
 	}
@@ -153,9 +159,9 @@ func TestCLIExportImport(t *testing.T) {
 	s.AddPage(f, "孫", "<p>孫</p>")
 	s.AddOther("whiteboard", p, "ボード")
 
-	// export（オプションは URL の後ろでもよい）
+	// export（オプションは出力フォルダの後ろでもよい）
 	out := filepath.Join(t.TempDir(), "新しいフォルダ")
-	code, stdout, errOut := h.run("export", s.PageURL(p), "--recursive", "-o", out)
+	code, stdout, errOut := h.run("export", out, "-u", s.PageURL(p), "--recursive")
 	if code != ExitOK {
 		t.Fatalf("export = %d %s", code, errOut)
 	}
@@ -169,25 +175,41 @@ func TestCLIExportImport(t *testing.T) {
 	if _, err := os.Stat(zip); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, errOut := h.run("export", s.PageURL(p), "-o", out); code != ExitError || !strings.Contains(errOut, "-f") {
+	if code, _, errOut := h.run("export", "-u", s.PageURL(p), out); code != ExitError || !strings.Contains(errOut, "-f") {
 		t.Errorf("同じ名前 = %d %s", code, errOut)
 	}
 
-	// そのまま -u で取り込む：新しいページもフォルダもできない
+	// -r なしで -u で取り込む：一番上だけ。子は取り込まずに数を知らせる
 	s.ResetRequests()
-	if code, _, errOut := h.run("import", zip, "-u", s.PageURL(p), "-m", "往復"); code != ExitOK {
-		t.Fatalf("import -u = %d %s", code, errOut)
+	code, _, errOut = h.run("import", "-u", s.PageURL(p), zip)
+	if code != ExitOK || !strings.Contains(errOut, "子のアーカイブ 2 個は取り込みませんでした") {
+		t.Fatalf("import -u（-r なし） = %d %s", code, errOut)
+	}
+	if got, _ := s.Get(p); got.Version != 2 {
+		t.Errorf("親の版 = %d, want 2", got.Version)
+	}
+	if got, _ := s.Get(child); got.Version != 1 {
+		t.Errorf("子の版 = %d, want 1（取り込まない）", got.Version)
+	}
+
+	// -r でそのまま -u で取り込む：新しいページもフォルダもできない。子も取り込む
+	s.ResetRequests()
+	if code, _, errOut := h.run("import", zip, "-u", s.PageURL(p), "-r", "-m", "往復"); code != ExitOK {
+		t.Fatalf("import -u -r = %d %s", code, errOut)
 	}
 	if c := s.Creates(); len(c) != 0 {
 		t.Errorf("作った: %+v", c)
 	}
-	if got, _ := s.Get(p); got.Version != 2 || got.Message != "往復" || got.Body != "<p>親</p>" {
+	if got, _ := s.Get(p); got.Version != 3 || got.Message != "往復" || got.Body != "<p>親</p>" {
 		t.Errorf("親 = %+v", got)
 	}
+	if got, _ := s.Get(child); got.Version != 2 {
+		t.Errorf("子の版 = %d, want 2", got.Version)
+	}
 
-	// -p で別の親（フォルダ）の下に：子の 2 つのアーカイブを書き出して、取り込む
+	// -p で別の親（フォルダ）の下に：子の 2 つのアーカイブを書き出して、出力フォルダごと取り込む
 	out2 := t.TempDir()
-	if code, _, errOut := h.run("export", "-p", s.PageURL(p), "-o", out2, "-r"); code != ExitOK {
+	if code, _, errOut := h.run("export", "-p", s.PageURL(p), out2, "-r"); code != ExitOK {
 		t.Fatalf("export -p = %d %s", code, errOut)
 	}
 	zs, _ := filepath.Glob(filepath.Join(out2, "*.zip"))
@@ -196,8 +218,7 @@ func TestCLIExportImport(t *testing.T) {
 	}
 	// 同じスペースの別の親の下には、同じタイトルのページは作れない（Confluence の決まり）。分かるメッセージで止まる
 	dest := s.AddFolder(root, "移し先")
-	args := append([]string{"import", "-p", s.FolderURL(dest), "--no-prune"}, zs...)
-	code, _, errOut = h.run(args...)
+	code, _, errOut = h.run("import", "-p", s.FolderURL(dest), "-r", "--no-prune", out2)
 	if code != ExitError || !strings.Contains(errOut, "同じタイトル「子」のページ") {
 		t.Errorf("同じスペースに同じタイトルのページ = %d %s", code, errOut)
 	}
@@ -208,14 +229,18 @@ func TestCLIImportCreates(t *testing.T) {
 	s := h.s
 	root := s.AddPage("", "スペース", "")
 	src := s.AddPage(root, "元", "<p>x</p>")
+	// 出力フォルダを省略すると、今のフォルダに書き出す
 	out := t.TempDir()
-	if code, _, errOut := h.run("export", s.PageURL(src), "-o", out); code != ExitOK {
+	t.Chdir(out)
+	if code, _, errOut := h.run("export", "-u", s.PageURL(src)); code != ExitOK {
 		t.Fatal(errOut)
 	}
-	zip := filepath.Join(out, src+"_元.page.zip")
+	if _, err := os.Stat(filepath.Join(out, src+"_元.page.zip")); err != nil {
+		t.Fatal(err)
+	}
 	dest := s.AddFolder(root, "移し先")
-	// -t で別のタイトルにして、フォルダの下に作る
-	if code, _, errOut := h.run("import", zip, "-p", s.FolderURL(dest), "-t", "写し"); code != ExitOK {
+	// パターン（PowerShell は展開しない）で、-t で別のタイトルにして、フォルダの下に作る
+	if code, _, errOut := h.run("import", "*.page.zip", "-p", s.FolderURL(dest), "-t", "写し"); code != ExitOK {
 		t.Fatalf("import -p = %d %s", code, errOut)
 	}
 	kids := s.Children(dest)
@@ -233,19 +258,19 @@ func TestCLIFailures(t *testing.T) {
 	p := s.AddPage("", "ページ", "")
 
 	s.Fail(http.MethodGet, "/wiki/api/v2/pages/*", 500)
-	code, _, errOut := h.run("export", s.PageURL(p), "-o", t.TempDir())
+	code, _, errOut := h.run("export", "-u", s.PageURL(p), t.TempDir())
 	if code != ExitError || !strings.Contains(errOut, "500") {
 		t.Errorf("HTTP のエラー = %d %s", code, errOut)
 	}
 	s.ClearFailures()
 
-	if code, _, errOut := h.run("export", "-p", s.PageURL(p), "-o", t.TempDir()); code != ExitOK || !strings.Contains(errOut, "書き出す子がありません") {
+	if code, _, errOut := h.run("export", "-p", s.PageURL(p), t.TempDir()); code != ExitOK || !strings.Contains(errOut, "書き出す子がありません") {
 		t.Errorf("子のないページ = %d %s", code, errOut)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if code, _, errOut := h.runCtx(ctx, "export", s.PageURL(p), "-o", t.TempDir()); code != ExitError || !strings.Contains(errOut, "中断しました") {
+	if code, _, errOut := h.runCtx(ctx, "export", "-u", s.PageURL(p), t.TempDir()); code != ExitError || !strings.Contains(errOut, "中断しました") {
 		t.Errorf("中断 = %d %s", code, errOut)
 	}
 }

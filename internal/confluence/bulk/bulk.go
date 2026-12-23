@@ -17,31 +17,15 @@ import (
 
 // ImportOptions は Import の指定。
 type ImportOptions struct {
-	Title   string    // -t。一番上のアーカイブにだけ効く
-	Message string    // -m
-	Prune   bool      // --no-prune でなければ true
-	Log     io.Writer // 進み具合。nil なら出さない
+	Title   string // -t。一番上のアーカイブにだけ効く
+	Message string // -m
+	Prune   bool   // --no-prune でなければ true
+	// Recursive は -r。true なら中の子のアーカイブも同じ決まりで取り込む。false なら子の数だけ知らせる
+	Recursive bool
+	Log       io.Writer // 進み具合。nil なら出さない
 }
 
-// CheckArchives は、取り込むアーカイブの名前（.page.zip / .folder.zip）と、ファイルがあるかを確かめる。
-// Confluence に問い合わせる前に、① cli が呼ぶ。中身は Import が展開するときに確かめる。
-func CheckArchives(paths []string) error {
-	for _, p := range paths {
-		if _, err := archive.ParseName(p); err != nil {
-			return err
-		}
-		info, err := os.Stat(p)
-		if err != nil {
-			return fmt.Errorf("アーカイブを開けません: %w", err)
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("アーカイブがファイルではありません: %s", p)
-		}
-	}
-	return nil
-}
-
-// Import はアーカイブ zipPath を into に取り込み、中の子のアーカイブも同じ決まりで取り込む。
+// Import はアーカイブ zipPath を into に取り込む。o.Recursive なら、中の子のアーカイブも同じ決まりで取り込む。
 // 入れたページ（フォルダ）の ID を返す。途中で失敗しても巻き戻さない（もう一度流せば、ID かタイトルで当たる）。
 func Import(ctx context.Context, c *api.Client, zipPath string, into Into, o ImportOptions) (string, error) {
 	log := o.Log
@@ -89,6 +73,12 @@ func Import(ctx context.Context, c *api.Client, zipPath string, into Into, o Imp
 	}
 	fmt.Fprintf(log, "%s：%s %s を%sしました（%s）\n", filepath.Base(zipPath), kindName(apiKind(u.Kind)), id, how, title)
 
+	if !o.Recursive {
+		if n := len(u.Children); n > 0 {
+			fmt.Fprintf(log, "%s：中の子のアーカイブ %d 個は取り込みませんでした（子まで取り込むなら -r）\n", filepath.Base(zipPath), n)
+		}
+		return id, nil
+	}
 	m, err := readMeta(u)
 	if err != nil {
 		return id, err
@@ -102,7 +92,7 @@ func Import(ctx context.Context, c *api.Client, zipPath string, into Into, o Imp
 			return id, err
 		}
 		sub := Into{Kind: UnderParent, ID: id, ParentKind: apiKind(u.Kind)}
-		if _, err := Import(ctx, c, child, sub, ImportOptions{Message: o.Message, Prune: o.Prune, Log: o.Log}); err != nil {
+		if _, err := Import(ctx, c, child, sub, ImportOptions{Message: o.Message, Prune: o.Prune, Recursive: true, Log: o.Log}); err != nil {
 			return id, err
 		}
 	}

@@ -4,14 +4,18 @@ Atlassian Cloud（今は Confluence）のページとフォルダを、手元の
 
 | バイナリ | 製品 | 状態 |
 |---|---|---|
-| `atc` | Confluence | 0.1.0 の準備中（本物での確かめ待ち） |
+| `atc` | Confluence | 使える（本物の Confluence で、Windows から書き出し・取り込みを確かめた） |
 | `atj` | Jira | 予定 |
 
 ```bash
-atc export -r <ページの URL>                        # ページと子孫を <ID>_<タイトル>.page.zip に
-atc import -u <ページの URL> 330137615_promote.page.zip   # そのページを更新（中の子のアーカイブも）
-atc import -p <親の URL> sonar.page.zip
+atc export -u <ページの URL> -r                       # ページと子孫を、今のフォルダの <ID>_<タイトル>.page.zip に
+atc export -p <親の URL> -r out/                      # 親の直下の子を 1 つずつ out/ に
+atc import -u <ページの URL> -r 330137615_promote.page.zip   # そのページを更新（-r で中の子のアーカイブも）
+atc import -p <親の URL> -r out/                      # out/ の直下のアーカイブをすべて、親の直下に
+atc import -p <親の URL> '*.page.zip'                 # パターンは atc が展開する（PowerShell でも使える）
 ```
+
+オプション（`-u` `-p` `-r` など）は前にも後ろにも書けます。オプションでない引数は、いつも手元のパスです。
 
 認証は `~/.netrc`（Windows は `%USERPROFILE%\_netrc` も見る。`NETRC` で場所を変えられる）です。
 
