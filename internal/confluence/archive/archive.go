@@ -35,7 +35,7 @@ func (u *Unpacked) ChildNames() []string {
 }
 
 // Unpack は zipPath を tmp（空のフォルダ）に 1 段だけ展開する
-// （changelog/20261201_initial_commit/10_requirement.md の 4.2）。
+// （docs/requirement.md の 4.2）。
 //
 //   - 種類は名前の拡張子で決める（.page.zip / .folder.zip）
 //   - zip の外に出る名前（..、絶対パス）、シンボリックリンク、UTF-8 として読めない名前、同じ名前の重複は止める

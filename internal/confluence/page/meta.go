@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// ファイルの名前（changelog/20261201_initial_commit/10_requirement.md の 4.1）。
+// ファイルの名前（docs/requirement.md の 4.1）。
 const (
 	BodyFile = "page.xhtml"
 	MetaFile = "meta.json" // ページもフォルダも同じ名前

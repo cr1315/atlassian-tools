@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -61,8 +62,9 @@ func TestPushBody(t *testing.T) {
 		{"更新：title と BOM を除く", "\uFEFF<title>新</title>\n<p>new</p>", Target{Update, p}, PushOptions{Title: "新"}, "新", "<p>new</p>", 2, DefaultMessage, root},
 		{"更新：タイトルが空なら今のまま、-m", "<p>2</p>", Target{Update, p}, PushOptions{Message: "直した"}, "新", "<p>2</p>", 3, "直した", root},
 		{"更新：title を使わなくても除く", "<title>別</title><p>3</p>", Target{Update, p}, PushOptions{Title: "-t のタイトル"}, "-t のタイトル", "<p>3</p>", 4, DefaultMessage, root},
-		{"作成：フォルダの下", "<title>子</title><p>c</p>", Target{Create, folder}, PushOptions{Title: "子"}, "子", "<p>c</p>", 1, DefaultMessage, folder},
-		{"作成：ページの下", "<p>d</p>", Target{Create, root}, PushOptions{Title: "子 2"}, "子 2", "<p>d</p>", 1, DefaultMessage, root},
+		// 作るときは版のメッセージを送らない（v2 の作成に欄がない）
+		{"作成：フォルダの下", "<title>子</title><p>c</p>", Target{Create, folder}, PushOptions{Title: "子"}, "子", "<p>c</p>", 1, "", folder},
+		{"作成：ページの下、-m があっても", "<p>d</p>", Target{Create, root}, PushOptions{Title: "子 2", Message: "作った"}, "子 2", "<p>d</p>", 1, "", root},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -96,7 +98,7 @@ func TestPushRefusesBeforeWriting(t *testing.T) {
 		{"図の名前が meta.json", map[string]string{BodyFile: img("meta.json")}, Target{Update, p}, "", "使えません"},
 		{"フォルダにページを入れる", map[string]string{BodyFile: "<p/>"}, Target{Update, f}, "", "ページではありません"},
 		{"作るのにタイトルが空", map[string]string{BodyFile: "<p/>"}, Target{Create, root}, "", "タイトルが空"},
-		{"ない ID", map[string]string{BodyFile: "<p/>"}, Target{Update, "999"}, "", "404"},
+		{"ない ID", map[string]string{BodyFile: "<p/>"}, Target{Update, "999"}, "", "999 が見つかりません"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -261,26 +263,47 @@ func TestFolder(t *testing.T) {
 	root := s.AddPage("", "ルート", "")
 	f := s.AddFolder(root, "フォルダ")
 
-	if id, err := PushFolder(ctx, c, Target{Update, f}, "フォルダ"); err != nil || id != f {
-		t.Fatalf("同じタイトル = %s, %v", id, err)
+	tests := []struct {
+		name     string
+		title    string
+		log      bool
+		wantWarn string // "" なら警告なし
+	}{
+		{"同じタイトル", "フォルダ", true, ""},
+		{"タイトルが空", "", true, ""},
+		{"違うタイトルは警告だけ", "新しい名前", true, "警告：フォルダ " + f + " のタイトルは「フォルダ」のままです。「新しい名前」にするには、Confluence の画面で変えてください"},
+		{"違うタイトル、log が nil", "新しい名前", false, ""},
 	}
-	if n := len(s.Writes()); n != 0 {
-		t.Errorf("同じタイトルなのに %d 回書いた", n)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s.ResetRequests()
+			var buf bytes.Buffer
+			var log io.Writer
+			if tt.log {
+				log = &buf
+			}
+			if id, err := PushFolder(ctx, c, Target{Update, f}, tt.title, log); err != nil || id != f {
+				t.Fatalf("= %s, %v", id, err)
+			}
+			if w := s.Writes(); len(w) != 0 {
+				t.Errorf("書き込み = %+v（フォルダの名前は変えない）", w)
+			}
+			if got := buf.String(); tt.wantWarn == "" && got != "" || !strings.Contains(got, tt.wantWarn) {
+				t.Errorf("警告 = %q, want %q", got, tt.wantWarn)
+			}
+			if got, _ := s.Get(f); got.Title != "フォルダ" || got.Version != 1 {
+				t.Errorf("フォルダ = %+v（変えない）", got)
+			}
+		})
 	}
-	if _, err := PushFolder(ctx, c, Target{Update, f}, "新しい名前"); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := s.Get(f); got.Title != "新しい名前" || got.Version != 2 {
-		t.Errorf("名前を変えた = %+v", got)
-	}
-	nf, err := PushFolder(ctx, c, Target{Create, f}, "子フォルダ")
+	nf, err := PushFolder(ctx, c, Target{Create, f}, "子フォルダ", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.Get(nf); got.Type != "folder" || got.ParentID != f {
 		t.Errorf("作った = %+v", got)
 	}
-	if _, err := PushFolder(ctx, c, Target{Update, root}, "x"); err == nil || !strings.Contains(err.Error(), "フォルダではありません") {
+	if _, err := PushFolder(ctx, c, Target{Update, root}, "x", nil); err == nil || !strings.Contains(err.Error(), "フォルダではありません") {
 		t.Errorf("ページにフォルダを入れる = %v", err)
 	}
 
@@ -293,7 +316,7 @@ func TestFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Meta{Type: "folder", ID: f, Title: "新しい名前", Space: fakeconfluence.SpaceKey, Site: s.Site(), ExportedAt: "2026-12-03T01:02:03"}
+	want := Meta{Type: "folder", ID: f, Title: "フォルダ", Space: fakeconfluence.SpaceKey, Site: s.Site(), ExportedAt: "2026-12-03T01:02:03"}
 	if got, w := mustJSON(t, m), mustJSON(t, want); got != w {
 		t.Errorf("meta.json = %s, want %s", got, w)
 	}

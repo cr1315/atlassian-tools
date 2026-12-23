@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// 速さの上限（429）の扱い（changelog/20261201_initial_commit/10_requirement.md の 8 章）。
+// 速さの上限（429）の扱い（docs/requirement.md の 8 章）。
 const (
 	maxRetries    = 5                // 続けて待つ回数
 	maxRetryAfter = 60 * time.Second // Retry-After がこれより長ければ、待たずに止める

@@ -21,32 +21,28 @@ type Attachment struct {
 	Title     string // ファイル名。大文字・小文字を区別する
 	MediaType string
 	Comment   string // atc が上げたものなら「sha256:<16 進>」
-	download  string // _links.download（/wiki からの相対）
+	download  string // downloadLink（/wiki からの相対。v1 の _links.download と同じ形）
 }
 
-// Attachments はページのすべての添付（v1。ページ送りをたどる）。
+// Attachments はページのすべての添付（v2。カーソルでページ送りをたどる）。
 func (c *Client) Attachments(ctx context.Context, pageID string) ([]Attachment, error) {
 	if err := checkID(pageID); err != nil {
 		return nil, err
 	}
 	type att struct {
-		ID       string `json:"id"`
-		Title    string `json:"title"`
-		Metadata struct {
-			MediaType string `json:"mediaType"`
-			Comment   string `json:"comment"`
-		} `json:"metadata"`
-		Links struct {
-			Download string `json:"download"`
-		} `json:"_links"`
+		ID           string `json:"id"`
+		Title        string `json:"title"`
+		MediaType    string `json:"mediaType"`
+		Comment      string `json:"comment"`
+		DownloadLink string `json:"downloadLink"`
 	}
-	all, err := atlassian.PaginateV1[att](ctx, c.c, "/wiki/rest/api/content/"+pageID+"/child/attachment?limit=100&expand=metadata")
+	all, err := atlassian.PaginateV2[att](ctx, c.c, "/wiki/api/v2/pages/"+pageID+"/attachments?limit=250")
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Attachment, len(all))
 	for i, a := range all {
-		out[i] = Attachment{ID: a.ID, Title: a.Title, MediaType: a.Metadata.MediaType, Comment: a.Metadata.Comment, download: a.Links.Download}
+		out[i] = Attachment{ID: a.ID, Title: a.Title, MediaType: a.MediaType, Comment: a.Comment, download: a.DownloadLink}
 	}
 	return out, nil
 }
@@ -73,7 +69,7 @@ func (c *Client) Download(ctx context.Context, a Attachment, w io.Writer) error 
 	return nil
 }
 
-// UploadAttachment は添付を上げる（v1）。同じ名前があれば新しい版になる。comment は印。
+// UploadAttachment は添付を上げる（v1。v2 に上げる API はない）。同じ名前があれば新しい版になる。comment は印。
 // 429 で送り直せるように、本文はメモリに組み立てる。
 func (c *Client) UploadAttachment(ctx context.Context, pageID, name string, data []byte, comment string) error {
 	if err := checkID(pageID); err != nil {
@@ -115,12 +111,12 @@ func (c *Client) UploadAttachment(ctx context.Context, pageID, name string, data
 	return err
 }
 
-// DeleteAttachment は添付を消す（v1。本物ではゴミ箱に入る）。
+// DeleteAttachment は添付を消す（v2。purge を付けないので、本物ではゴミ箱に入る）。
 func (c *Client) DeleteAttachment(ctx context.Context, id string) error {
 	if !strings.HasPrefix(id, "att") || checkID(strings.TrimPrefix(id, "att")) != nil {
 		return fmt.Errorf("添付の ID の形が違います: %q", id)
 	}
-	return c.c.DoJSON(ctx, http.MethodDelete, "/wiki/rest/api/content/"+id, nil, nil)
+	return c.c.DoJSON(ctx, http.MethodDelete, "/wiki/api/v2/attachments/"+id, nil, nil)
 }
 
 // mediaType は拡張子からの MIME の型（Go の組み込みの表。なければ application/octet-stream）。

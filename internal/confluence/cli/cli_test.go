@@ -178,8 +178,8 @@ func TestCLIExportImport(t *testing.T) {
 	if code, _, errOut := h.run("import", zip, "-u", s.PageURL(p), "-m", "往復"); code != ExitOK {
 		t.Fatalf("import -u = %d %s", code, errOut)
 	}
-	if n := s.Count(http.MethodPost, "*"); n != 0 {
-		t.Errorf("作った: %d", n)
+	if c := s.Creates(); len(c) != 0 {
+		t.Errorf("作った: %+v", c)
 	}
 	if got, _ := s.Get(p); got.Version != 2 || got.Message != "往復" || got.Body != "<p>親</p>" {
 		t.Errorf("親 = %+v", got)
@@ -232,7 +232,7 @@ func TestCLIFailures(t *testing.T) {
 	s := h.s
 	p := s.AddPage("", "ページ", "")
 
-	s.Fail(http.MethodGet, "/wiki/rest/api/content/*", 500)
+	s.Fail(http.MethodGet, "/wiki/api/v2/pages/*", 500)
 	code, _, errOut := h.run("export", s.PageURL(p), "-o", t.TempDir())
 	if code != ExitError || !strings.Contains(errOut, "500") {
 		t.Errorf("HTTP のエラー = %d %s", code, errOut)

@@ -36,6 +36,6 @@ VS Code の dev container で開きます（GOPATH もキャッシュもコン�
 make help
 ```
 
-リリースは、branch で `VERSION` を上げて main に merge すると、パイプラインがタグ `v<VERSION>` を打って作ります（[20_design.md の 5.3](changelog/20261201_initial_commit/20_design.md#53-リリース)）。
+リリースは、branch で `VERSION` を上げて main に merge すると、パイプラインがタグ `v<VERSION>` を打って作ります（[design.md の 5.3](docs/design.md#53-リリース)）。
 
-要件・設計・作る順番は [changelog/20261201_initial_commit/](changelog/20261201_initial_commit/) にあります（作業の記録。利用者向けの文書は、のちに `docs/` に置く）。
+要件は [docs/requirement.md](docs/requirement.md)、設計は [docs/design.md](docs/design.md)、アーカイブの形は [docs/archive-format.md](docs/archive-format.md) にあります。`changelog/` は作業の記録で、溜まったら消します。
